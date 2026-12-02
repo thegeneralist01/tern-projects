@@ -1,7 +1,7 @@
 //! One projection/filter path for search, discovered folders and the curated library.
 use crate::{
     db, git,
-    library::Library,
+    library::{self, Library},
     model::{project_label, Assignment, SessionJson},
 };
 use anyhow::{Context, Result};
@@ -125,16 +125,29 @@ pub struct Query<'a> {
     pub offset: i64,
     pub project_id: Option<&'a str>,
 }
-/// The session column and root a scoped list matches: `workspace` is Search's Worktree
-/// scope, `repository` its Repository scope. An empty cwd means home.
-fn scope_root(scope: &str, cwd: &str, home: &str) -> (&'static str, String) {
+/// The session column and roots a scoped list matches: `workspace` is Search's Worktree
+/// scope, `repository` its Repository scope. An empty cwd means home. Harnesses record the
+/// resolved directory while the panel's folder may be spelled through a symlink (/tmp on
+/// macOS), so the folder's resolved form matches too.
+fn scope_roots(scope: &str, cwd: &str, home: &str) -> (&'static str, Vec<String>) {
     let effective = if cwd.is_empty() { home } else { cwd };
-    let info = git::resolve(effective, &mut std::collections::HashMap::new());
-    if scope == "workspace" {
-        ("s.worktree_root", info.worktree_root)
-    } else {
-        ("s.project_root", info.project_root)
+    let workspace = scope == "workspace";
+    let mut cache = std::collections::HashMap::new();
+    let mut root = |path: &str| {
+        let info = git::resolve(path, &mut cache);
+        if workspace { info.worktree_root } else { info.project_root }
+    };
+    let mut roots = vec![root(effective)];
+    // A relative path would resolve against this process's cwd.
+    if Path::new(effective).is_absolute() {
+        if let Some(resolved) = library::resolved(effective).to_str().map(&mut root) {
+            if !roots.contains(&resolved) {
+                roots.push(resolved);
+            }
+        }
     }
+    let column = if workspace { "s.worktree_root" } else { "s.project_root" };
+    (column, roots)
 }
 pub fn query(db_path: &Path, home: &str, q: Query<'_>) -> Result<Value> {
     page(q.limit, q.offset)?;
@@ -167,9 +180,9 @@ pub fn query(db_path: &Path, home: &str, q: Query<'_>) -> Result<Value> {
         values.push(fts.clone().into());
     }
     if q.scope != "all" {
-        let (column, root) = scope_root(q.scope, q.cwd, home);
-        conditions.push(format!("{column}=?"));
-        values.push(root.into());
+        let (column, roots) = scope_roots(q.scope, q.cwd, home);
+        conditions.push(format!("{column} IN ({})", vec!["?"; roots.len()].join(",")));
+        values.extend(roots.into_iter().map(SqlValue::from));
     }
     if q.project_id.is_some() {
         joins.push_str(" JOIN project_members pm ON pm.uid=s.uid ");
@@ -247,10 +260,10 @@ fn projection(
     let sessions = visible(&conn, home)?;
     // `recent_cwd` keeps only chats started where Search's Worktree scope would find them.
     // Ignored sources are already absent from `sessions`, so they stay hidden here too.
-    let recent_root = recent_cwd.map(|cwd| scope_root("workspace", cwd, home).1);
+    let recent_roots = recent_cwd.map(|cwd| scope_roots("workspace", cwd, home).1);
     let recents: Vec<_> = sessions
         .iter()
-        .filter(|s| recent_root.as_deref().is_none_or(|root| s.worktree_root == root))
+        .filter(|s| recent_roots.as_ref().is_none_or(|roots| roots.contains(&s.worktree_root)))
         .take(recent as usize)
         .collect();
     let pinned = rows(

@@ -806,6 +806,34 @@ fn recents_scope_to_the_panel_folder_like_worktree_search() {
         .any(|uid| uid == "omp:sub9"));
 }
 
+#[cfg(unix)]
+#[test]
+fn folder_scopes_find_chats_through_a_symlinked_panel_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let db = temp.path().join("index.sqlite");
+    let repo = home.join("repo");
+    let plain = home.join("plain");
+    for folder in [&repo.join("sub"), &plain, &repo.join(".git")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    // Harnesses record the resolved directory, as Claude Code records /private/tmp for /tmp.
+    seed(&home, "repo", &repo.join("sub").canonicalize().unwrap(), 100);
+    seed(&home, "plain", &plain.canonicalize().unwrap(), 200);
+    run(&db, &home, &["index"]);
+    // The panel follows the shell, which keeps the symlinked spelling.
+    let alias = temp.path().join("alias");
+    std::os::unix::fs::symlink(&home, &alias).unwrap();
+    assert_eq!(scoped_recents(&db, &home, Some(&alias.join("plain"))), ["omp:plain"]);
+    let sub = alias.join("repo/sub");
+    assert_eq!(scoped_recents(&db, &home, Some(&sub)), ["omp:repo"]);
+    for scope in ["workspace", "repository"] {
+        let search = run(&db, &home, &["query", "--scope", scope, "--cwd", sub.to_str().unwrap(), "--q", ""]);
+        assert_eq!(uids(&search["sessions"]), ["omp:repo"], "{scope} scope");
+    }
+}
+
 #[test]
 fn scoped_recents_hide_ignored_sources_before_the_cap() {
     let temp = tempfile::tempdir().unwrap();
