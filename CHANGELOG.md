@@ -4,6 +4,15 @@ All notable changes to `tern-projects` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.17] — 2026-12-02
+
+### Added
+- **Chat placement**: choose where **New chat** and **Resume** open — **New tab** (default), **Split right**, **Split down**, or **New window** on the local desktop — under Projects Settings. The two choices are independent; splits open beside the tab's work pane instead of dividing the sidebar, and external-app resumes still open in their app.
+- Thanks to [@theLastOfCats](https://github.com/theLastOfCats) for [PR #14](https://github.com/thegeneralist01/tern-projects/pull/14).
+
+### Fixed
+- **Symlinked folders**: Recents' **This folder** and Search's **Worktree** / **Repository** scopes now find chats started in a folder reached through a symlink, such as `/tmp` on macOS ([#15](https://github.com/thegeneralist01/tern-projects/issues/15)).
+
 ## [0.2.16] — 2026-11-18
 
 ### Added
