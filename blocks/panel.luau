@@ -376,12 +376,59 @@ local function follow_cwd(s: any, cwd: any): boolean
 	elseif s.mode == "search" and s.scope ~= "all" and not s.search_cwd then s.offset = 0; s.page = 0; reload(s) end
 	return true
 end
-local function open_chat_tab(s: any, cwd: string, command: string, resuming: boolean, fallback: () -> ())
+local PLACEMENT_KEYS = {
+	["new-chat-placement"] = "new-chat-placement:v1",
+	["resume-placement"] = "resume-placement:v1",
+}
+type ChatPlacement = chat_launch.Placement | "window"
+local PLACEMENT_LABELS: {[ChatPlacement]: string} = {
+	tab = "New tab", right = "Split right", down = "Split down", window = "New window",
+}
+local PLACEMENT_ITEMS = {
+	{id = "tab", label = PLACEMENT_LABELS.tab},
+	{id = "right", label = PLACEMENT_LABELS.right},
+	{id = "down", label = PLACEMENT_LABELS.down},
+	{id = "window", label = PLACEMENT_LABELS.window, detail = "On the local desktop"},
+}
+local function chat_placement(kind: string): ChatPlacement
+	local ok, value = pcall(tern.kv.get, PLACEMENT_KEYS[kind])
+	if ok then
+		if value == "right" or value == "down" or value == "window" then return value end
+		-- The previous Resume setting stored right splits as "split".
+		if kind == "resume-placement" and value == "split" then return "right" end
+	end
+	return "tab"
+end
+local function open_chat(s: any, cwd: string, command: string, resuming: boolean)
+	if not live(s) then return end
 	if cwd == "" or command == "" or string.find(cwd, "[%z\r\n]") or string.find(command, "[%z\r\n]") then
 		toast(s, "error", "Invalid chat launch", "The working directory or command is missing or invalid.")
 		return
 	end
-	chat_launch.open(s.cx.pane, cwd, command, resuming, function() return live(s) end, fallback)
+	clear_launch_claim(s)
+	local placement = chat_placement(if resuming then "resume-placement" else "new-chat-placement")
+	local function open_in_window()
+		if not live(s) then return end
+		-- A CLI attempt may have timed out; authorize the window with a fresh lifetime.
+		clear_launch_claim(s)
+		launch_nonce += 1
+		local created = os.time()
+		local nonce = tostring(created) .. "-" .. tostring(tern.now()) .. "-" .. tostring(s.cx.pane) .. "-" .. tostring(launch_nonce)
+		local key = "launch:" .. nonce
+		local ok, err = pcall(tern.kv.set, key, {
+			pane = s.cx.pane, cwd = cwd, command = command, placement = placement, resuming = resuming, created = created,
+		})
+		if not ok then s.error = "Cannot authorize chat launch: " .. tostring(err); s.cx:render(); return end
+		local claim: any = {key = key}
+		s.launch_claim = claim
+		claim.timer = tern.timer(LAUNCH_CLAIM_LIFETIME * 1000, function()
+			if s.launch_claim == claim then clear_launch_claim(s) end
+		end)
+		local opened, failure = pcall(function() s.cx:open("tern-projects://launch?n=" .. fmt.pct(nonce)) end)
+		if not opened then clear_launch_claim(s); s.error = "Cannot open chat launch: " .. tostring(failure); s.cx:render() end
+	end
+	if placement == "window" then open_in_window()
+	else chat_launch.open(s.cx.pane, cwd, command, placement, resuming, function() return live(s) end, open_in_window) end
 end
 local function resume(s: any, chat: any)
 	local r = chat.resume
@@ -392,12 +439,7 @@ local function resume(s: any, chat: any)
 			if result.status ~= 0 then toast(s, "error", "Couldn't resume chat", if result.stderr ~= "" then result.stderr else result.stdout) end
 		end)
 	elseif r.command and r.command ~= "" then
-		local cwd = chat.cwd or ""
-		local cmd = r.command
-		open_chat_tab(s, cwd, cmd, true, function()
-			if not live(s) then return end
-			s.cx:open("tern-projects://resume?cwd=" .. fmt.pct(cwd) .. "&cmd=" .. fmt.pct(cmd))
-		end)
+		open_chat(s, chat.cwd or "", r.command, true)
 	end
 end
 local function copy(s: any, text: string, what: string)
@@ -851,28 +893,9 @@ end
 
 local function launch_route(s: any, plan: any)
 	if not live(s) then return end
-	if type(plan.cwd) ~= "string" or plan.cwd == "" or type(plan.command) ~= "string" or plan.command == "" or string.find(plan.cwd, "[%z\r\n]") or string.find(plan.command, "[%z\r\n]") then s.error = "The launch plan was incomplete."; return end
-	clear_launch_claim(s)
+	if type(plan.cwd) ~= "string" or type(plan.command) ~= "string" then s.error = "The launch plan was incomplete."; return end
 	s.picker = nil; s.confirm = nil; s.pending_plan = nil
-	open_chat_tab(s, plan.cwd, plan.command, false, function()
-		if not live(s) then return end
-		-- The CLI may have used its full timeout. Give the fallback a fresh lifetime.
-		launch_nonce += 1
-		local created = os.time()
-		local nonce = tostring(created) .. "-" .. tostring(tern.now()) .. "-" .. tostring(s.cx.pane) .. "-" .. tostring(launch_nonce)
-		local key = "launch:" .. nonce
-		local ok, err = pcall(tern.kv.set, key, {pane = s.cx.pane, cwd = plan.cwd, command = plan.command, created = created})
-		if not ok then s.error = "Cannot authorize chat launch: " .. tostring(err); s.cx:render(); return end
-		local claim: any = {key = key}
-		s.launch_claim = claim
-		claim.timer = tern.timer(LAUNCH_CLAIM_LIFETIME * 1000, function()
-			if s.launch_claim == claim then clear_launch_claim(s) end
-		end)
-		local opened, failure = pcall(function()
-			s.cx:open("tern-projects://launch?n=" .. fmt.pct(nonce) .. "&cwd=" .. fmt.pct(plan.cwd) .. "&cmd=" .. fmt.pct(plan.command))
-		end)
-		if not opened then clear_launch_claim(s); s.error = "Cannot open chat launch: " .. tostring(failure); s.cx:render() end
-	end)
+	open_chat(s, plan.cwd, plan.command, false)
 end
 launch_plan = function(s: any, harness: string, from_default: boolean)
 	local target = s.launch_target
@@ -1189,7 +1212,7 @@ end
 
 -- Actions ------------------------------------------------------------------------------------
 
-local SETTINGS = {"default", "icons", "archived", "ignored", "refresh", "update-auto", "update-auto-install", "update-check", "update-install", "update-copy", "shortcut-projects", "shortcut-search", "shortcut-settings", "keyboard", "keyconfig"}
+local SETTINGS = {"default", "new-chat-placement", "icons", "resume-placement", "archived", "ignored", "refresh", "update-auto", "update-auto-install", "update-check", "update-install", "update-copy", "shortcut-projects", "shortcut-search", "shortcut-settings", "keyboard", "keyconfig"}
 local function update_busy(snapshot: any): boolean
 	return snapshot.status == "checking" or snapshot.status == "installing"
 end
@@ -1254,6 +1277,12 @@ local function picker_action(s: any, act: string?)
 					if s.picker == p then launch_plan(s, it.id, false) end
 				end)
 			else launch_plan(s, it.id, false) end
+		end
+	elseif PLACEMENT_KEYS[p.kind] then
+		if act == "choose" and it then
+			local ok, err = pcall(tern.kv.set, PLACEMENT_KEYS[p.kind], it.id)
+			if ok then s.picker = nil
+			else toast(s, "error", "Could not save chat placement", tostring(err)) end
 		end
 	elseif p.kind == "default-harness" then
 		if act == "choose" and it and not it.disabled and p.state == "ready" then
@@ -1497,6 +1526,11 @@ action = function(s: any, act: string, value: string?)
 	elseif act == "actions" then open_menu(s, if value then fmt.unpct(value) else nil)
 	elseif act == "new-chat" or act == "new-chat-with…" then new_chat(s, if value then fmt.unpct(value) else nil, act == "new-chat-with…")
 	elseif act == "default-picker" then s.settings_focus = "default"; harness_picker(s, "default")
+	elseif PLACEMENT_KEYS[act] then
+		s.settings_focus = act
+		local placement = chat_placement(act)
+		open_picker(s, {kind = act, title = if act == "resume-placement" then "Resume chats in" else "Open new chats in", state = "ready", items = PLACEMENT_ITEMS, current = {placement}, selected = placement,
+			actions = {{id = "close", label = "Cancel", keys = {"esc"}}, {id = "choose", label = "Select", keys = {"enter"}, primary = true}}})
 	elseif act == "icon-style" then
 		s.settings_focus = "icons"
 		local style = value or (if s.settings.icon_style == "monochrome" then "color" else "monochrome")
@@ -1560,6 +1594,7 @@ local function settings_key(s: any, k: Key): boolean
 	if f == "update-auto-install" and (name == "left" or name == "right") then action(s, "update-auto-install", if name == "left" then "on" else "off"); return true end
 	if (name == "enter" or name == "space") and f then
 		if f == "default" then action(s, "default-picker", nil)
+		elseif PLACEMENT_KEYS[f] then action(s, f, nil)
 		elseif f == "icons" then action(s, "icon-style", nil)
 		elseif f == "archived" then action(s, "archived", nil)
 		elseif f == "ignored" then action(s, "ignored", nil)
@@ -1886,6 +1921,8 @@ local function settings_view(s: any): any
 		ui.el("div", {class = "tp-card"}, {
 			setting_row("default", f == "default", "Default harness", "Used when you start a new chat.",
 				c.button(harness, "default-picker", {size = "sm", trailing = "chev", icon = if type(default) == "string" then fmt.agent_icon(default) else nil, focused = f == "default"})),
+			setting_row("new-chat-placement", f == "new-chat-placement", "Open new chats in", "Used by New chat and New chat with…",
+				c.button(PLACEMENT_LABELS[chat_placement("new-chat-placement")], "new-chat-placement", {size = "sm", trailing = "chev", focused = f == "new-chat-placement"})),
 		}),
 		ui.el("div", {class = "tp-sec-t", text = "Appearance"}),
 		ui.el("div", {class = "tp-card"}, {
@@ -1894,6 +1931,8 @@ local function settings_view(s: any): any
 		}),
 		ui.el("div", {class = "tp-sec-t", text = "Chats"}),
 		ui.el("div", {class = "tp-card"}, {
+			setting_row("resume-placement", f == "resume-placement", "Resume chats", "Where to open an existing chat.",
+				c.button(PLACEMENT_LABELS[chat_placement("resume-placement")], "resume-placement", {size = "sm", trailing = "chev", focused = f == "resume-placement"})),
 			setting_row("archived", f == "archived", "Archived chats", if archived and archived > 0 then fmt.plural(archived, "chat") .. " hidden from lists and search." else "Archived chats are hidden from lists and search.",
 				c.button("View", "archived", {size = "sm", focused = f == "archived"})),
 			setting_row("ignored", f == "ignored", "Ignored source folders",

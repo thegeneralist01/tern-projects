@@ -66,9 +66,9 @@ local function require(path)
     return assert(modules[name], "unknown fixture dependency: " .. path)
 end
 __MODULES__
-modules["chat-launch"].open = function(pane, cwd, command, resuming, live, _fallback)
+modules["chat-launch"].open = function(pane, cwd, command, placement, resuming, live, _fallback)
     check(live(), "workspace launch retains the panel liveness boundary")
-    table.insert(launched, {pane = pane, cwd = cwd, command = command, resuming = resuming})
+    table.insert(launched, {pane = pane, cwd = cwd, command = command, placement = placement, resuming = resuming})
 end
 local panel, workspaces, fmt, tf = modules.panel, modules.workspaces, modules.fmt, modules.textfield
 local function settle(index)
@@ -506,7 +506,7 @@ for index = before_harnesses + 1, #calls do
     if calls[index].op == "harnesses" then surveys += 1 end
 end
 check(plan and plan.harness == "codex" and plan.cwd == "/mount/other" and not plan.project_id and surveys == 0, "installed default launches directly in the checkout")
-check(launched[#launched].cwd == "/mount/other" and launched[#launched].pane == 1 and not launched[#launched].resuming, "workspace launch reaches the normal origin-targeted fresh-chat boundary")
+check(launched[#launched].cwd == "/mount/other" and launched[#launched].pane == 1 and launched[#launched].placement == "tab" and not launched[#launched].resuming, "workspace launch uses the default tab in the origin session")
 settings.default_harness = nil
 workspace_action(s, "open", "other")
 check(s.picker and s.picker.kind == "harness" and s.picker.subtitle_backup == "Start in other", "no default opens the standard picker and retains the checkout subtitle while checking tools")

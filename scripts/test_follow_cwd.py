@@ -85,7 +85,7 @@ find(2).cwd = ""
 refresh(100)
 check(#take() == 0, "an unknown folder is not sent")
 find(2).cwd = "/b"
-check(routes[1]({url = "tern-projects://resume?cwd=x", pane = 100}, cx) == nil, "other links are left to their routes")
+check(routes[1]({url = "tern-projects://launch?n=x", pane = 100}, cx) == nil, "other links are left to their routes")
 refresh(1)
 check(#take() == 0, "only a Projects panel can ask for its folder")
 -- A focused terminal moved into the panel's tab is followed without a new focus event, and stays
