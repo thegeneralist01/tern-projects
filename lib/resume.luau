@@ -1,5 +1,5 @@
 --!strict
--- Resume tabs do not run the interactive shell wrappers that select ACP.
+-- Resumed chats do not run the interactive shell wrappers that select ACP.
 local resume = {}
 
 type AgentSettings = {auto_acp: boolean?, keep_tui: {string}?}

@@ -7,9 +7,9 @@ end
 
 local fmt = require("./lib/fmt")
 local resume = require("./lib/resume")
+local updates = require("./lib/updates")
 require("./lib/workspace-agents").start()
 local unpct = fmt.unpct
-local pct = fmt.pct
 local follow = require("./lib/follow-cwd")
 follow.start()
 
@@ -257,7 +257,7 @@ end
 -- Host-generated commands must execute only on the originating local window.
 tern.route.link(function(link: any, cx: SessionContext)
 	local route, q = string.match(link.url, "^tern%-projects://([a-z]+)%?(.*)$")
-	if route ~= "resume" and route ~= "launch" and route ~= "shortcuts" and route ~= "keyboard" and route ~= "keyconfig" then return nil end
+	if route ~= "launch" and route ~= "shortcuts" and route ~= "keyboard" and route ~= "keyconfig" then return nil end
 	if link.pane == nil then return { handled = true } end
 	local origin = find_pane(cx, link.pane)
 	if route == "shortcuts" or route == "keyboard" or route == "keyconfig" then
@@ -274,61 +274,67 @@ tern.route.link(function(link: any, cx: SessionContext)
 		end
 		return { handled = true }
 	end
-	local key = ""
-	local pending: any = nil
-	if route == "launch" then
-		local nonce = unpct(string.match(q, "n=([^&]*)") or "")
-		if nonce == "" then return { handled = true } end
-		key = "launch:" .. nonce
-		local ok, claim = pcall(tern.kv.get, key)
-		if not ok or type(claim) ~= "table" then return { handled = true } end
-		pending = claim
-	end
-	-- A claim never substitutes for a live Projects panel in this window. In particular,
-	-- a link credited to a newly focused pane cannot authorize a different pane's launch.
-	if origin == nil or origin.block ~= KIND or (pending and pending.pane ~= link.pane) then
-		if pending then cx:toast("error", "Chat not started", "Focus the Projects panel and try again.") end
-		return { handled = true }
-	end
-	if cx.session:focused() ~= link.pane then
-		if pending then cx:toast("error", "Chat not started", "Focus the Projects panel and try again.") end
+	local nonce = unpct(string.match(q, "^n=([^&]+)$") or "")
+	if nonce == "" then return { handled = true } end
+	local key = "launch:" .. nonce
+	local found, pending = pcall(tern.kv.get, key)
+	if not found or type(pending) ~= "table" then return { handled = true } end
+	-- A claim never substitutes for the exact live Projects panel in this window.
+	if origin == nil or origin.block ~= KIND or pending.pane ~= link.pane or cx.session:focused() ~= link.pane then
+		cx:toast("error", "Chat not started", "Focus the Projects panel and try again.")
 		return { handled = true }
 	end
 	if cx.hosts:current().kind ~= "local" then
 		cx:toast("error", "Cannot launch a local chat on a remote host", "Switch to the local host first.")
 		return { handled = true }
 	end
-	local cwd = unpct(string.match(q, "cwd=([^&]*)") or "")
-	local cmd = unpct(string.match(q, "cmd=([^&]*)") or "")
-	if cmd == "" or cwd == "" or string.find(cwd, "[%z\r\n]") or string.find(cmd, "[%z\r\n]") then
+	local created = pending.created
+	local age = if type(created) == "number" then os.time() - created else LAUNCH_CLAIM_LIFETIME
+	local cwd, cmd, placement = pending.cwd, pending.command, pending.placement
+	if age < 0 or age >= LAUNCH_CLAIM_LIFETIME or type(pending.resuming) ~= "boolean"
+		or (placement ~= "tab" and placement ~= "right" and placement ~= "down" and placement ~= "window") then
+		return { handled = true }
+	end
+	if type(cwd) ~= "string" or type(cmd) ~= "string" or cwd == "" or cmd == "" or string.find(cwd, "[%z\r\n]") or string.find(cmd, "[%z\r\n]") then
 		cx:toast("error", "Invalid chat launch", "The working directory or command is missing or invalid.")
 		return { handled = true }
 	end
-	if pending then
-		local created = pending.created
-		local age = if type(created) == "number" then os.time() - created else LAUNCH_CLAIM_LIFETIME
-		if age < 0 or age >= LAUNCH_CLAIM_LIFETIME or pending.cwd ~= cwd or pending.command ~= cmd then
-			return { handled = true }
-		end
-		-- Only the matching, authorized window consumes this nonce. Reject replay even
-		-- when tab creation fails, and fail closed if removing the claim fails.
-		local consumed = pcall(tern.kv.set, key, nil)
-		if not consumed then
-			cx:toast("error", "Chat not started", "Cannot consume the chat launch authorization. Try again.")
-			return { handled = true }
-		end
+	-- Consume before creating anything; a failed launch must not allow replay.
+	local consumed = pcall(tern.kv.set, key, nil)
+	if not consumed then
+		cx:toast("error", "Chat not started", "Cannot consume the chat launch authorization. Try again.")
+		return { handled = true }
 	end
-	if route == "resume" then
-		cmd = resume.command(cmd, cx.settings:get("agents"))
+	if pending.resuming then cmd = resume.command(cmd, cx.settings:get("agents")) end
+	if placement == "window" then
+		-- Use the desktop window's environment, not the daemon's. Tern may keep
+		-- this process alive until the new window closes, so do not set a timeout.
+		local ok, err = pcall(function()
+			tern.process.run({updates.tern_executable(), "-e", cmd}, {cwd = cwd}, function(result, win)
+				if win and result.status ~= 0 then
+					win:toast("error", "Could not open chat window", if result.stderr ~= "" then result.stderr else "Tern exited with status " .. tostring(result.status))
+				end
+			end)
+		end)
+		if not ok then cx:toast("error", "Could not open chat window", tostring(err)) end
+		return { handled = true }
 	end
 	local ok, pane = pcall(function()
+		if placement == "right" or placement == "down" then
+			local target = origin.pane
+			for _, sibling in cx.session:panes() do
+				if sibling.tab == origin.tab and sibling.pane ~= origin.pane and sibling.block ~= KIND then
+					target = sibling.pane
+					break
+				end
+			end
+			return cx.layout:split(target, placement, { cwd = cwd, command = cmd })
+		end
 		return cx.layout:new_tab({ cwd = cwd, command = cmd })
 	end)
 	if not ok or pane == nil then
-		cx:toast("error", "Could not open chat tab", if ok then "Tern did not create a tab." else tostring(pane))
+		local destination = if placement == "tab" then "tab" else "split"
+		cx:toast("error", "Could not open chat " .. destination, if ok then "Tern did not create a " .. destination .. "." else tostring(pane))
 	end
 	return { handled = true }
 end)
-
--- Suppress unused warning for pct (used by blocks/panel.luau via lib/fmt.luau).
-local _ = pct
