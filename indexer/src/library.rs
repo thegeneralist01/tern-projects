@@ -694,7 +694,19 @@ pub struct Membership {
     retained: HashMap<String, HashSet<String>>,
 }
 fn normalized(path: &str) -> PathBuf {
-    let path = std::fs::canonicalize(path).map(plain_path).unwrap_or_else(|_| {
+    let path = resolved(path);
+    #[cfg(windows)]
+    {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        path
+    }
+}
+/// `path` with symlinks resolved, so aliases such as /tmp and /private/tmp agree.
+pub fn resolved(path: &str) -> PathBuf {
+    std::fs::canonicalize(path).map(plain_path).unwrap_or_else(|_| {
         let path = lexical(Path::new(path));
         if path.is_absolute() {
             // Transcripts keep the old cwd after a directory move. Resolve its
@@ -708,15 +720,7 @@ fn normalized(path: &str) -> PathBuf {
             }
         }
         path
-    });
-    #[cfg(windows)]
-    {
-        PathBuf::from(path.to_string_lossy().to_lowercase())
-    }
-    #[cfg(not(windows))]
-    {
-        path
-    }
+    })
 }
 impl Membership {
     pub fn new(projects: Vec<Project>) -> Self {
