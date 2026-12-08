@@ -4,6 +4,11 @@ All notable changes to `tern-projects` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.18] — 2026-12-08
+
+### Fixed
+- **Workspaces dialogs**: **New workspace**, branch, apply preview, removal and the workspace actions menu now open as a dialog over a dimmed list, with their title, instead of drawing their text, name field and buttons straight over the Workspaces page ([#18](https://github.com/thegeneralist01/tern-projects/issues/18)).
+
 ## [0.2.17] — 2026-12-02
 
 ### Added
