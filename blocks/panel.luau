@@ -2088,8 +2088,12 @@ local function layer_view(s: any): any?
 	-- Workspaces hides the drawer like Settings: its own dialogs keep the layer.
 	if s.preview and s.mode ~= "settings" and s.mode ~= "workspaces" then table.insert(kids, preview_view(s)) end
 	if s.confirm then table.insert(kids, confirm_view(s)) elseif s.menu then table.insert(kids, menu_view(s)) end
+	-- The layer's root node is never drawn, so a bare overlay would lose its sheet and spill its body over the page.
+	if #kids == 0 and s.mode == "workspaces" then
+		local dialog = workspaces.layer(s)
+		if dialog then table.insert(kids, dialog) end
+	end
 	if #kids > 0 then return ui.col(kids) end
-	if s.mode == "workspaces" then return workspaces.layer(s) end
 	return nil
 end
 

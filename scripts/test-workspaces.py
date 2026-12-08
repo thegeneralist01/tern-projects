@@ -389,6 +389,9 @@ tf.set(draft.field, "keep-this-draft")
 for _, timer in table.clone(timers) do if timer.delay == 120000 then timer.cb(cx) end end
 flush()
 check(s.workspaces.dialog == draft and draft.field.text == "keep-this-draft", "120-second library refresh preserves an open draft")
+-- Tern never draws a region's root node: the dialog must be a child of the layer root, not the root itself.
+local layer = panel.view(s, cx).layer
+check(layer ~= nil and layer.kind == "col" and layer.children[1].kind == "overlay" and layer.children[1].props.modal == true, "workspace dialogs draw as a modal sheet inside the layer root")
 workspace_action(s, "cancel")
 workspace_action(s, "remove", "other"); flush()
 local confirmation = s.workspaces.dialog
