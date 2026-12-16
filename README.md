@@ -175,6 +175,7 @@ Thanks to everyone who has contributed to tern-projects.
 <a href="https://github.com/122yjs"><img src="docs/contributors/122yjs.png" width="48" height="48" alt="@122yjs" title="@122yjs"></a>
 <a href="https://github.com/chrisro320"><img src="docs/contributors/chrisro320.png" width="48" height="48" alt="@chrisro320" title="@chrisro320"></a>
 <a href="https://github.com/theLastOfCats"><img src="docs/contributors/theLastOfCats.png" width="48" height="48" alt="@theLastOfCats" title="@theLastOfCats"></a>
+<a href="https://github.com/NikolaiUgelvik"><img src="docs/contributors/NikolaiUgelvik.png" width="48" height="48" alt="@NikolaiUgelvik" title="@NikolaiUgelvik"></a>
 </p>
 
 ---
