@@ -4,8 +4,11 @@ All notable changes to `tern-projects` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.19] — 2026-12-17
+
 ### Fixed
-- **Create project** and other dialogs now have a solid background on macOS. The selected icon and primary button label are visible again.
+- **Create project** and other dialogs now have a solid background on macOS. The selected icon and primary button label are visible again ([#20](https://github.com/thegeneralist01/tern-projects/pull/20), fixes [#19](https://github.com/thegeneralist01/tern-projects/issues/19)).
+- Thanks to [@NikolaiUgelvik](https://github.com/NikolaiUgelvik) for the report and fix.
 
 ## [0.2.18] — 2026-12-08
 
