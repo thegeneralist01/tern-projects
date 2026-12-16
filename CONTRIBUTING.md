@@ -24,12 +24,12 @@ Whether you are writing code by hand or pairing with an AI coding assistant (lik
 If you or your AI assistant are modifying the project, follow **[AGENTS.md](AGENTS.md)** for repository-specific instructions:
 - Contribution workflow and version-control conventions.
 - Build commands, verification requirements, and a compact code map.
-- Coding conventions and core invariants, including storage isolation and fail-closed deletion.
+- Coding conventions, plus an index of the core invariants in [docs/invariants.md](docs/invariants.md), including storage isolation and fail-closed deletion.
 
 ### When to Update `AGENTS.md`
 Update `AGENTS.md` when your PR changes:
 - **Code organization**: Keep the `Repo layout` map accurate for affected areas; it is not an exhaustive file inventory.
-- **Core invariants**: Storage schemas, background builds, IPC routes, updates, or chat deletion.
+- **Core invariants**: Storage schemas, background builds, IPC routes, updates, or chat deletion. Edit the matching section of [docs/invariants.md](docs/invariants.md), and the index in `AGENTS.md` when you add a section.
 - **Commands or tools**: Test suites, build scripts, tool versions, or plugin lifecycle hooks.
 - **Coding conventions**: Rules agents need to follow when modifying Luau or Rust.
 

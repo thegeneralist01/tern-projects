@@ -26,10 +26,14 @@ pub struct Parsed {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Resume {
-    pub kind: &'static str, // "tab" | "spawn"
+    pub kind: &'static str, // "tab" | "spawn" | "remote"
     pub cwd: String,
     pub argv: Vec<String>,
     pub command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<String>,
 }
 
 impl Resume {
@@ -40,6 +44,8 @@ impl Resume {
             cwd: cwd.into(),
             argv,
             command,
+            host: None,
+            ssh: None,
         }
     }
 
@@ -50,6 +56,8 @@ impl Resume {
             cwd: cwd.into(),
             argv,
             command,
+            host: None,
+            ssh: None,
         }
     }
 }
@@ -58,6 +66,7 @@ impl Resume {
 #[derive(Debug, Serialize)]
 pub struct SessionJson {
     pub uid: String,
+    pub host: String,
     pub agent: String,
     pub id: String,
     pub title: String,

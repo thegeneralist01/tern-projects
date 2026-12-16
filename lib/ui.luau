@@ -91,8 +91,24 @@ function c.seg(items: {SegItem}, active: string?, prefix: string, opts: {size: s
 end
 
 -- Section headings remain in the scroll flow, without disabled-item opacity.
-function c.header(key: string, label: string, value: string?, button: any?): any
-	local kids: {any} = {ui.el("span", {class = "tp-sec-l", text = label})}
+-- opts.act makes the label a collapsible toggle with a chevron reflecting opts.collapsed.
+function c.header(key: string, label: string, value: string?, button: any?, opts: {collapsed: boolean?, act: string?}?): any
+	local o = opts or {}
+	local kids: {any} = {}
+	if o.act then
+		table.insert(kids, ui.el("button", {
+			key = key .. ":toggle",
+			class = "tp-sec-btn",
+			title = (if o.collapsed then "Show " else "Hide ") .. label,
+			attrs = {["aria-expanded"] = if o.collapsed then "false" else "true"},
+			actions = {click = o.act},
+		}, {
+			ui.node("icon", {name = if o.collapsed then "chev-r" else "chev"}),
+			ui.el("span", {class = "tp-sec-l", text = label}),
+		}))
+	else
+		table.insert(kids, ui.el("span", {class = "tp-sec-l", text = label}))
+	end
 	if value then table.insert(kids, ui.el("span", {text = value})) end
 	if button then table.insert(kids, button) end
 	return ui.el("div", {key = key, class = "tp-sec-h", attrs = {role = "heading", ["aria-level"] = "2"}}, kids)

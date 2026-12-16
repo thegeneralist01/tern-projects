@@ -26,7 +26,7 @@ local function node(kind, props, children)
 end
 local kv = {}
 tern = {
-    ui = {node = node, el = node, col = function(children) return node("col", nil, children) end, span = function(text) return node("span", {text = text}) end},
+    ui = {node = node, el = node, col = function(children) return node("col", nil, children) end, span = function(text) return node("span", {text = text}) end, link = function(text, href) return node("span", {text = text, href = href}) end},
     json = {array = function(value) return value end, null = false, decode = function(value) return value end},
     fs = {exists = function() return true end, write = function() end},
     pane = {list = function() return {{pane = 1}} end},
@@ -235,7 +235,7 @@ action(retargeted, "refresh"); flush()
 check(table.find(opened, "tern-projects://follow?") ~= nil, "Refresh asks the window for the followed folder")
 print("Recents scope: " .. tostring(assertions) .. " assertions passed (no model or network)")
 '''
-    names = ("textfield", "fmt", "input", "ui", "project-editor", "picker", "resume", "chat-launch", "workspaces", "panel")
+    names = ("textfield", "fmt", "input", "ui", "project-editor", "picker", "resume", "chat-launch", "workspaces", "sidebar-view", "panel")
     modules = []
     for name in names:
         path = root / ("blocks/panel.luau" if name == "panel" else f"lib/{name}.luau")

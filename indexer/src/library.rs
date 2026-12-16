@@ -51,10 +51,23 @@ pub enum Request {
         limit: i64,
     },
     Harnesses,
+    Prs {
+        roots: Vec<String>,
+        #[serde(default)]
+        refresh: bool,
+    },
+    RemoteSync { host: String },
+    RemoteStatus,
+    RemoteForget { host: String },
+    RemoteFolders { host: String },
+    RemoteLaunch { harness: String, host: String, path: String },
     LaunchPlan {
         harness: String,
         project_id: Option<String>,
         cwd: Option<String>,
+        /// Local folder of a hybrid project to use as the primary folder.
+        #[serde(default)]
+        primary: Option<String>,
     },
     DeletePreview {
         uid: String,
@@ -108,6 +121,39 @@ pub struct Library {
 
 pub fn path(db: &Path) -> PathBuf {
     db.parent().unwrap_or(Path::new(".")).join("library.sqlite")
+}
+pub const REMOTE_PREFIX: &str = "ssh://";
+
+/// `ssh://<host>/<abs path>` → `(host, path)` where path keeps its leading '/'.
+pub fn remote_folder(value: &str) -> Option<(&str, &str)> {
+    let rest = value.strip_prefix(REMOTE_PREFIX)?;
+    let host = rest.split_once('/')?.0;
+    Some((host, &rest[host.len()..]))
+}
+/// Lexically normalize a POSIX remote path; refuses control characters and escapes above root.
+pub fn remote_path(path: &str) -> Result<String> {
+    anyhow::ensure!(path.starts_with('/'), "Remote folder: an absolute path on the host is required");
+    anyhow::ensure!(!path.contains(['\0', '\n', '\r']), "Remote folder: path contains a control character");
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => { anyhow::ensure!(parts.pop().is_some(), "Remote folder: path escapes the host root"); }
+            other => parts.push(other),
+        }
+    }
+    Ok(format!("/{}", parts.join("/")))
+}
+/// Normalized `ssh://host/path` identity for a project source folder.
+fn remote_folder_normalized(value: &str) -> Result<String> {
+    let (host, path) = remote_folder(value).context("Source folders: malformed remote folder")?;
+    crate::remote::validate_host(host).context("Source folders")?;
+    Ok(format!("{REMOTE_PREFIX}{host}{}", remote_path(path).context("Source folders")?))
+}
+fn is_remote(value: &str) -> bool { value.starts_with(REMOTE_PREFIX) }
+fn remote_path_within(cwd: &str, folder: &str) -> bool {
+    let Ok(path) = remote_path(cwd) else { return false };
+    folder == "/" || path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -272,6 +318,11 @@ impl Library {
         let mut paths = Vec::new();
         let mut seen = HashSet::new();
         for folder in folders {
+            if is_remote(folder) {
+                let normalized = remote_folder_normalized(folder)?;
+                if seen.insert(normalized.clone()) { paths.push(normalized); }
+                continue;
+            }
             let expanded = expand(folder, cwd, home)?;
             // Editing must not force removal of a previously configured missing folder.
             let normalized = match readable_dir(&expanded) {
@@ -286,8 +337,9 @@ impl Library {
                 }
                 Err(e) => return Err(e).context("Source folders"),
             };
+            let normalized = normalized.to_string_lossy().into_owned();
             if seen.insert(normalized.clone()) {
-                paths.push(normalized.to_string_lossy().into_owned());
+                paths.push(normalized);
             }
         }
         let tx = self
@@ -314,7 +366,7 @@ impl Library {
                 previous.folders = old_folders;
                 let mut membership = Membership::new(vec![previous]);
                 let mut sessions = index.prepare(
-                    "SELECT s.uid,s.cwd FROM sessions s
+                    "SELECT s.uid,s.cwd,s.host FROM sessions s
                      LEFT JOIN library.chat_state cs ON cs.uid=s.uid
                      WHERE COALESCE(cs.assignment,'automatic')='automatic'",
                 )?;
@@ -325,7 +377,8 @@ impl Library {
                 while let Some(row) = records.next()? {
                     let uid: String = row.get(0)?;
                     let cwd: String = row.get(1)?;
-                    if membership.matches(project_key, &uid, &cwd, "automatic", None)
+                    let host: String = row.get(2)?;
+                    if membership.matches(project_key, &uid, &cwd, &host, "automatic", None)
                     {
                         retain.execute(params![project_id, uid])?;
                     }
@@ -690,6 +743,8 @@ impl Ignores {
 
 pub struct Membership {
     folders: HashMap<String, Vec<PathBuf>>,
+    /// project id → host (lowercase) → POSIX folder paths for that host.
+    remote: HashMap<String, HashMap<String, Vec<String>>>,
     paths: HashMap<String, PathBuf>,
     retained: HashMap<String, HashSet<String>>,
 }
@@ -724,12 +779,26 @@ pub fn resolved(path: &str) -> PathBuf {
 }
 impl Membership {
     pub fn new(projects: Vec<Project>) -> Self {
-        let folders = projects
-            .into_iter()
-            .map(|p| (p.id, p.folders.iter().map(|f| normalized(f)).collect()))
-            .collect();
+        let mut folders = HashMap::new();
+        let mut remote: HashMap<String, HashMap<String, Vec<String>>> = HashMap::new();
+        for p in projects {
+            let mut local = Vec::new();
+            let mut project_remote: HashMap<String, Vec<String>> = HashMap::new();
+            for f in &p.folders {
+                if let Some((host, path)) = remote_folder(f) {
+                    if let Ok(path) = remote_path(path) {
+                        project_remote.entry(host.to_lowercase()).or_default().push(path);
+                    }
+                } else {
+                    local.push(normalized(f));
+                }
+            }
+            if !project_remote.is_empty() { remote.insert(p.id.clone(), project_remote); }
+            folders.insert(p.id, local);
+        }
         Self {
             folders,
+            remote,
             paths: HashMap::new(),
             retained: HashMap::new(),
         }
@@ -739,6 +808,7 @@ impl Membership {
         project_id: &str,
         uid: &str,
         cwd: &str,
+        host: &str,
         assignment: &str,
         assigned: Option<i64>,
     ) -> bool {
@@ -748,6 +818,13 @@ impl Membership {
             _ => {
                 if self.retained.get(project_id).is_some_and(|uids| uids.contains(uid)) {
                     return true;
+                }
+                // Local folder rules never match remote chats and remote folder rules
+                // never match local chats, even at the same path.
+                if !host.is_empty() {
+                    return self.remote.get(project_id).and_then(|hosts| hosts.get(&host.to_lowercase())).is_some_and(|folders| {
+                        folders.iter().any(|folder| remote_path_within(cwd, folder))
+                    });
                 }
                 if !self.paths.contains_key(cwd) {
                     self.paths.insert(cwd.to_owned(), normalized(cwd));

@@ -644,12 +644,14 @@ fn transcript_path(root: &Path, path: &Path, label: &str) -> Result<PathBuf> {
 
 pub fn preview(db_path: &Path, home: &Path, uid: &str) -> Result<Value> {
     let conn = crate::db::open_readonly(db_path)?;
-    let (agent, source, title, cwd): (String, String, String, String) = conn
-        .query_row("SELECT agent, source, title, cwd FROM sessions WHERE uid=?1", [uid], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+    let (agent, source, title, cwd, host): (String, String, String, String, String) = conn
+        .query_row("SELECT agent, source, title, cwd, host FROM sessions WHERE uid=?1", [uid], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
         .optional()?
         .context("Chat not found. Refresh the index and try again.")?;
+    let mirror_home = if host.is_empty() { None } else { Some(crate::remote::mirror(db_path, &host)?.join("home")) };
+    let home = mirror_home.as_deref().unwrap_or(home);
     let (label, root) = match agent.as_str() {
         "omp" => ("OMP", home.join(".omp/agent/sessions")),
         "claude" => ("Claude Code", home.join(".claude/projects")),

@@ -74,15 +74,65 @@ end
 
 local function lower(s: string): string return string.lower(s) end
 
--- Items that match the query, in catalog order.
+-- Fuzzy score: substring matches rank first, then ordered subsequence matches with
+-- bonuses for consecutive characters and word starts. nil when q is not a subsequence.
+local function fuzzy_score(text: string, q: string): number?
+	if q == "" then return 0 end
+	local t = lower(text)
+	local pos = string.find(t, q, 1, true)
+	if pos then
+		return 1000 - pos * 2 - math.min(#t - #q, 60)
+	end
+	local qi, score, streak, prev = 1, 0, 0, -2
+	for i = 1, #t do
+		if qi > #q then break end
+		if string.sub(t, i, i) == string.sub(q, qi, qi) then
+			local bonus = if i == prev + 1 then 6 + streak * 2 else 0
+			if i == 1 or string.match(string.sub(t, i - 1, i - 1), "[%s%p]") then bonus += 4 end
+			score += 10 + bonus - math.min(i - qi, 24)
+			streak = if i == prev + 1 then streak + 1 else 0
+			prev = i
+			qi += 1
+		end
+	end
+	if qi <= #q then return nil end
+	return score
+end
+
+-- Items matching the query, best match first: every whitespace token must match the
+-- label or detail by substring or fuzzy subsequence. Ties keep catalog order.
 function picker.visible(p: Picker): {Item}
 	local q = if p.query and p.filter then lower((string.gsub(p.query.text, "^%s+", ""))) else ""
 	q = string.gsub(q, "%s+$", "")
 	if q == "" then return p.items end
-	local out = {}
-	for _, it in p.items do
-		if string.find(lower(it.label), q, 1, true) or (it.detail and string.find(lower(it.detail), q, 1, true)) then table.insert(out, it) end
+	local tokens = {}
+	for tok in string.gmatch(q, "%S+") do table.insert(tokens, tok) end
+	local scored = {}
+	for index, it in p.items do
+		local label, detail = lower(it.label), lower(it.detail or "")
+		local total, ok = 0, true
+		local phrase_label = fuzzy_score(label, q)
+		local phrase_detail = fuzzy_score(detail, q)
+		if phrase_label then total += phrase_label + 200
+		elseif phrase_detail then total += phrase_detail * 0.7 + 140 end
+		for _, tok in tokens do
+			local a = fuzzy_score(label, tok)
+			local b = fuzzy_score(detail, tok)
+			local best = nil
+			if a and b then best = math.max(a, b * 0.7)
+			elseif a then best = a
+			elseif b then best = b * 0.7 end
+			if not best then ok = false; break end
+			total += best
+		end
+		if ok then table.insert(scored, {item = it, score = total, index = index}) end
 	end
+	table.sort(scored, function(a, b)
+		if a.score ~= b.score then return a.score > b.score end
+		return a.index < b.index
+	end)
+	local out = {}
+	for _, entry in scored do table.insert(out, entry.item) end
 	return out
 end
 

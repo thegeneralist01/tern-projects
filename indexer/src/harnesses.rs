@@ -307,6 +307,34 @@ pub fn launch(db_path: &Path, home: &Path, harness: &str, folders: &[String]) ->
         "warnings": warnings, "manual_commands": manual_commands}))
 }
 
+/// Fresh chat on a remote host: the ssh wrapper cds into the remote folder and
+/// starts the harness there. No local CLI discovery: the remote machine owns it.
+pub fn remote_launch(home: &Path, harness: &str, host: &str, path: &str) -> Result<Value> {
+    let binary = match harness {
+        "omp" => "omp",
+        "claude" => "claude",
+        "codex" => "codex",
+        "pi" => "pi",
+        "opencode" => "opencode",
+        "cursor" => "cursor-agent",
+        _ => bail!("Unknown harness: {harness}"),
+    };
+    crate::remote::validate_host(host)?;
+    let path = crate::library::remote_path(path)?;
+    let script = format!("cd {} && {binary}", crate::text::shell_join(&[path.clone()]));
+    let command = crate::remote::ssh_command(host, &script, true)?;
+    let cwd = path_text(home)?.to_owned();
+    Ok(json!({
+        "cwd": cwd,
+        "command": command,
+        "argv": [],
+        "warnings": [],
+        "manual_commands": [],
+        "host": host,
+        "path": path
+    }))
+}
+
 fn label(id: &str) -> &str {
     HARNESSES
         .iter()

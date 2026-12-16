@@ -29,7 +29,7 @@ local renders = 0
 local installed, executable_present, poll_state = false, false, "running"
 local settings, launch_error = {}, nil
 tern = {
-    ui = {node = node, el = node, col = function(children) return node("col", nil, children) end, span = function(text, class) return node("span", {text = text, class = class}) end},
+    ui = {node = node, el = node, col = function(children) return node("col", nil, children) end, span = function(text, class) return node("span", {text = text, class = class}) end, link = function(text, href, class) return node("span", {text = text, href = href, class = class}) end},
     json = {array = function(value) return value end, null = false, decode = function(value) return value end},
     fs = {exists = function() return executable_present end, write = function() end},
     pane = {list = function() return {{pane = 1}} end},
@@ -534,7 +534,10 @@ for _, key in {{name = "n", ctrl = true}, {name = "n", meta = true}} do
     check(not workspaces.key(s, key), "New chat without a checkout falls through to the panel")
     local before_launch = #launched
     panel.key(s, key, cx); flush()
-    check(#launched == before_launch + 1 and launched[#launched].cwd == s.ctx_cwd, "panel New chat still works without a selected workspace")
+    check(s.picker and s.picker.kind == "new-chat", "panel New chat opens the place picker without a selected workspace")
+    check(#launched == before_launch, "place picker waits for a choice")
+    action(s, "choose"); flush()
+    check(#launched == before_launch + 1 and launched[#launched].cwd == s.ctx_cwd, "choosing the suggested folder still launches in the followed folder")
 end
 workspaces.leave(s)
 local p = start("projects")
@@ -545,7 +548,7 @@ check(p.mode == "projects" and not p.editor, "Projects-origin cancellation remai
 print("Workspace frontend: " .. tostring(assertions) .. " assertions passed (no model or network)")
 '''
     modules = []
-    for name in ("textfield", "fmt", "input", "ui", "picker", "project-editor", "resume", "chat-launch", "workspaces", "panel"):
+    for name in ("textfield", "fmt", "input", "ui", "picker", "project-editor", "resume", "chat-launch", "workspaces", "sidebar-view", "panel"):
         path = root / ("blocks/panel.luau" if name == "panel" else f"lib/{name}.luau")
         modules.append(f'modules["{name}"] = (function()\n{path.read_text()}\nend)()')
     fixture = fixture.replace("__MODULES__", "\n".join(modules))

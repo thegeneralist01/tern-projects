@@ -1,10 +1,26 @@
-# tern-projects
+<h1 align="center">tern-projects</h1>
 
-A curated project sidebar and unified agent history search for [Tern](https://stencil.so/tern).
+<p align="center"><b>Every agent. Every project. Every machine. One sidebar.</b><br>
+A native, keyboard-first command center for your AI coding life inside <a href="https://stencil.so/tern">Tern</a>.</p>
 
-Bring order to your AI coding sessions across **OMP, Claude Code, Codex, Pi, OpenCode, and Cursor**.
+<p align="center">
+  <a href="https://github.com/thegeneralist01/tern-projects"><img alt="GitHub stars" src="https://img.shields.io/github/stars/thegeneralist01/tern-projects?style=for-the-badge&logo=github&color=7c9cff"></a>
+  <a href="https://github.com/thegeneralist01/tern-projects/blob/main/LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2dd4bf?style=for-the-badge"></a>
+  <a href="https://stencil.so/tern"><img alt="Made for Tern" src="https://img.shields.io/badge/made%20for-Tern-8ab4ff?style=for-the-badge"></a>
+  <img alt="6 harnesses" src="https://img.shields.io/badge/harnesses-6-fbbf24?style=for-the-badge">
+</p>
 
-![tern-projects sidebar overview](docs/screenshots/showcase-overview.png)
+<p align="center">
+  <img src="docs/showcase/hero.png" alt="tern-projects — every agent, every project, every machine, one sidebar" width="100%">
+</p>
+
+<p align="center">
+  <a href="#quickstart"><b>Install</b></a> ·
+  <a href="#the-tour"><b>Tour</b></a> ·
+  <a href="#why-tern-projects"><b>Why tern-projects</b></a> ·
+  <a href="#keyboard-first-controls"><b>Shortcuts</b></a> ·
+  <a href="#supported-coding-harnesses"><b>Harnesses</b></a>
+</p>
 
 ---
 
@@ -16,90 +32,107 @@ Run this inside Tern:
 tern plugin install github.com/thegeneralist01/tern-projects
 ```
 
-**Toggle the sidebar:**
-- **macOS:** `⌘ ⌥ S`
-- **Windows / Linux:** `Ctrl + Alt + S`
+Then press **`⇧⌘B`** (`Ctrl+Shift+B` on Windows/Linux) to show or hide the sidebar. Tern's preset owns `⇧⌘B` for browser picture-in-picture, so on first start Projects writes a one-time `shift+cmd+b` → `plugin.tern-projects.projects` binding to Tern's `settings.json` unless you already bound that chord — change it any time in **Tern Settings → Keyboard → Projects**.
 
-*(Or open **Projects** from the Tern command palette).*
+Tern fetches the plugin and its background Rust engine builds automatically on first load. No manual compile step is needed; Cargo and your platform's native C build tools are required.
 
-Closing the panel with its shortcut remembers its side; it reopens on that side.
+<details>
+<summary><b>Build, Cargo discovery, and updates</b></summary>
 
-Tern fetches the plugin, and the background engine builds automatically on first load. Rust/Cargo and your platform's native C build tools are required; no manual compile step is needed.
+- Cargo discovery checks absolute entries in Tern's host `PATH` first, then `$CARGO_HOME/bin` (or `~/.cargo/bin`) and common Unix installation locations, including Homebrew. The build environment includes the resolved Cargo directory so `rustc` and sibling tools remain available even when the GUI host has a limited `PATH`.
+- On macOS, install Apple developer tools (`xcode-select --install` if needed) or select your Xcode installation. Automatic builds use the SDK selected by `xcrun --sdk macosx` and Apple's compiler/linker rather than mixing an unrelated `cc` from `PATH` with a different SDK.
+- Projects checks the official GitHub repository at startup when its last check is at least 6 hours old, then every 6 hours while Tern is running. "Startup" means the Tern daemon loading the plugin (for example after a reboot, quitting Tern, or a plugin reload); opening the Projects panel does not check. Checks compare stable versions in `plugin.toml`. Disable **Automatic checks**, or use **Check now**, under **Settings → Plugin updates**.
+- By default installation requires manual approval: choose **Review…** and explicitly confirm **Install update**. You can opt in to **Automatic installation** under Settings → Plugin updates (Off by default, requires Automatic checks). Automatic installation makes at most one attempt per version; if it fails, it is not retried automatically for the same version, and **Review…** remains available.
+- Successful in-app updates show an **Updated!** toast with the installed version, including after the plugin reloads and when the Projects panel is closed. For a manual update:
 
-Cargo discovery checks absolute entries in Tern's host `PATH` first, then `$CARGO_HOME/bin` (or `~/.cargo/bin`) and common Unix installation locations, including Homebrew. The build environment includes the resolved Cargo directory so `rustc` and sibling tools remain available even when the GUI host has a limited `PATH`.
-
-On macOS, install Apple developer tools (`xcode-select --install` if needed) or select your Xcode installation. Automatic builds use the SDK selected by `xcrun --sdk macosx` and Apple's compiler/linker, rather than mixing an unrelated `cc` from `PATH` with a different SDK.
-
-### Updates
-
-Projects checks the official GitHub repository at startup when its last check is at least 6 hours old, then every 6 hours while Tern is running. "Startup" means the Tern daemon loading the plugin (for example after a reboot, quitting Tern, or a plugin reload); opening the Projects panel does not check. Checks compare stable versions in `plugin.toml`. Disable **Automatic checks**, or use **Check now**, under **Settings → Plugin updates**.
-
-By default, installation requires manual approval: when a newer version is available, choose **Review…** and explicitly confirm **Install update**. You can also opt in to **Automatic installation** under Settings → Plugin updates (Off by default, requires Automatic checks). When enabled, newly checked official versions install without review. Enabling it while an update is available installs it immediately; re-enabling automatic checks likewise. Automatic installation makes at most one attempt per version; if an automatic installation fails, it is not retried automatically for the same version, and **Review…** remains available to retry or review manually.
-
-When installing, Tern installs the latest official `main` branch and reloads the plugin; open Projects panes may close. The version shown is the last checked version, not a pinned download.
-
-Successful in-app updates show an **Updated!** toast with the installed Projects version, including after the plugin reloads and when the Projects panel is closed. Failed or unconfirmed installations do not show a success toast.
-
-For a manual update, run:
 ```sh
 tern plugin install github.com/thegeneralist01/tern-projects --force
 ```
 
-**Copy command** in Plugin updates copies that same command, including when a network check or installation fails. Tern's installer replaces plugin files, not your project library or plugin data; the history index remains a rebuildable cache. Tern refuses to overwrite linked development checkouts, so update the linked checkout instead.
+**Copy command** in Plugin updates copies that same command, including when a check or installation fails. Tern's installer replaces plugin files, not your project library or plugin data; the history index remains a rebuildable cache. Tern refuses to overwrite linked development checkouts, so update the linked checkout instead. The in-app installer refuses to run while permanent chat deletion is active, and deletion cannot start during installation.
 
-In-app installation looks for Tern in the host's `PATH`, then standard user-local CLI and macOS application locations. If an older installation reports that it cannot start the Tern installer, run the manual command above from your terminal once to get the corrected updater.
-
-The in-app installer refuses to run while permanent chat deletion is active, and deletion cannot start during installation. Wait for deletion to finish before running the manual command too.
+</details>
 
 ---
 
-## What it does
+## The tour
 
-If you use multiple AI coding agents, your sessions are scattered across hidden SQLite databases and JSONL files. `tern-projects` unifies them into a fast, native sidebar:
+<p align="center">
+  <img src="docs/showcase/open-chats.png" alt="Open chats — live, colorful, across sessions and tabs" width="100%">
+</p>
 
-- 📁 **Curated "My Projects" & Multi-Folder Workspaces** — Real projects rarely live in a single directory. Group an app, its backend API, shared libraries, and documentation into one named project with a custom icon.
+<p align="center">
+  <img src="docs/showcase/hybrid-projects.png" alt="Hybrid projects — local and remote folders in one project" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/showcase/search-preview.png" alt="Full-text search and read-only chat preview" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/showcase/start-anywhere.png" alt="New chat place picker — local folders and remote hosts" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/showcase/remote-hosts.png" alt="Remote hosts — SSH config, Tailscale, or any destination you type" width="100%">
+</p>
+
+---
+
+## Why tern-projects?
+
+Standalone agent apps such as **T3 Code** give one agent a polished home in one window. `tern-projects` lives where your terminals already are and treats every harness, folder, machine, and session as one searchable, resumable workspace.
+
+| | **tern-projects** | Standalone agent apps (e.g. T3 Code) |
+|---|---|---|
+| **Where it lives** | Native sidebar inside **Tern** — beside your shells, splits, and files, following every tab | A separate app/window away from your terminal workflow |
+| **Harnesses** | **OMP · Claude Code · Codex · Pi · OpenCode · Cursor** — one unified index | Typically one or two vendors' agents |
+| **Projects** | Curated multi-folder projects, **hybrid local + remote folders**, icons, primary folder, retained memberships | Project lists scoped to local folders |
+| **Remote** | `~/.ssh/config` (with `Include` globs), **Tailscale peers**, Tern saved hosts, or any `user@host` / IP / `host:port`; mirror + resume over `ssh -t` | Varies; often local-only or cloud-hosted |
+| **Live awareness** | **Open chats** across sessions and tabs, colorful per chat, Working / Needs you / Done / Failed, one-click focus, fuzzy switcher and cycling | Thread list, usually limited to one window/workspace |
+| **Pull requests** | PR chips on chats and projects (`#128 ✓`, `draft`, `merged`, `closed`) from `gh`, cached and refreshed on demand | Not usually surfaced per thread |
+| **Search** | **FTS5 full-text search** across every harness, scoped to worktree / repository / all history | Per-app search, not across tools |
+| **Preview** | **Read-only chat preview** in a drawer without launching an agent | Opening a thread usually starts a runtime |
+| **Workspaces** | Optional **OVNFS** disposable checkouts with preview, apply, and remove safety | Built-in worktrees in some apps |
+| **Deletion** | Verified, fail-closed permanent deletion with previews and revalidation | Varies; deleting often loses history with no preview |
+| **Cost & source** | **MIT, open source, local-first** | Proprietary app or cloud service |
+
+*Comparison reflects typical standalone agent UIs such as T3 Code Alpha at the time of writing; features change. Tern Projects is complementary: it organizes and resumes the agents you already run.*
+
+### The features other agent UIs don't give you together
+
+- 🪟 **Omnipresent sidebar, T3-style** — The panel stays pinned left in whichever tab you show, follows you on tab switches, keeps its width when you drag the divider, and hides with `⇧⌘B`. Every section (**Open chats**, **Pinned**, **Projects**, **Recents**) is collapsible with chevrons and remembers its state.
+- 🌈 **Open chats, live and in color** — Every chat pane open in this Tern window across sessions and tabs, with a stable color per chat, harness glyph, status (`Working 12s`, `Needs you 12s`, `Done`, `Failed`, `Idle`), a `current` marker, and click-to-focus that switches session and tab automatically.
+- 🧩 **Hybrid projects** — A project can mix local folders and remote folders (`ssh://host/path`). Use **Add remote folder…** in the project editor, pick a host and a folder seen in its chats or type an absolute path. Local rules never match remote chats and remote rules never match local chats; explicit assignments and retained memberships work across both.
+- 🖥️ **Bring your own machines** — Add remote hosts from `~/.ssh/config` (including `Include` globs), **Tailscale** peers (`tailscale status --json`: MagicDNS name, online state, IP), Tern's saved hosts, or type any destination yourself: `user@host`, an IP, `host:port`, `[ipv6]:port`. Projects mirrors only harness history folders over non-interactive SSH with `rsync`, indexes them with a full `@host` badge, and resumes a remote chat in a local tab through `ssh -t [-p port] host 'cd … && <resume>'`. **Forget** removes only the local mirror and index rows.
+- 🔀 **Pull requests in the sidebar** — With the [GitHub CLI](https://cli.github.com) (`gh`) installed and signed in, chats show their branch's PR state (`#123 ✓`, `✗`, `◔`, `draft`, `merged`, `closed`), projects show their current-branch PR and up to three open PRs when expanded, and Settings gets a **Pull requests** card. PR state is cached per repo for two minutes (`<data>/prs-cache.json`) and refreshed on Refresh; clicking opens the PR in your browser. Without `gh` the list stays quiet.
+- 🚀 **Start a chat anywhere** — The sidebar **New chat** button or `⇧⌘N` (`Ctrl+Alt+N`) opens a fuzzy place picker even when the sidebar is hidden (the command shows it): **This folder** (the followed folder), **Choose another folder…**, every configured **remote host** (pick a folder seen in its chats or type a remote path), and **Add remote host…** right there if none exist yet. Project rows keep their project-targeted New chat; hybrid projects ask **This machine** vs **@host**.
+- 🔄 **Open chats switcher & cycling** — **Open chats…** (`⌥⌘O` / `Ctrl+Alt+O`) fuzzy-searches every chat pane open in this Tern window across sessions and tabs; Enter switches session/tab and focuses the exact pane. **Next open chat** (`⌃⌥⌘]` / `Ctrl+Alt+Shift+]`) and **Previous open chat** (`⌃⌥⌘[` / `Ctrl+Alt+Shift+[`) cycle without opening the sidebar. Pickers use fuzzy matching (substring matches first, then ordered subsequences).
 - 🎯 **Primary Launch Directories** — Pick one folder as **Primary** (where fresh agent sessions spawn), while additional directories are automatically supplied via `--add-dir` to harnesses that support multi-folder workspaces (OMP, Claude Code, Codex).
 - 🔍 **Instant Full-Text Search** — FTS5-powered search across all your past sessions. Filter by **Worktree**, **Repository**, or **All history** with live keyword highlighting.
-- 🚀 **Fresh Chat Launching** — Press `⌘N` (`Ctrl+N`) to launch a new chat in your preferred CLI (`omp`, `claude`, `codex`, `pi`, `opencode`, or `cursor`).
-- **New chat placement** — Under **Projects Settings → New chats → Open new chats in**, choose **New tab** (default), **Split right**, **Split down**, or **New window** (local desktop only).
+- 👁️ **Read-only Chat Preview** — Select an OMP or Claude Code chat and choose **Preview** (or press `Space` in Projects) to read it in a drawer inside the panel without starting the agent: your messages on the right, the agent's on the left, tool calls condensed to one line, the newest part of long chats. The drawer follows your selection; `Esc`, `Space` or its close button closes it.
 - 📌 **Global Pins & Recents** — Keep critical threads pinned to the top of your sidebar. Recents keeps your 15 most recent chats one click away; by default it shows **This folder** — chats started in the panel's folder (the same matching as Search's Worktree scope) — and **All** switches to every folder. The choice is remembered.
 - 📂 **Follows Your Terminal** — The panel's folder (used by **New chat**, Recents' **This folder** and Search's **Worktree** / **Repository**) follows the terminal or agent you last focused in the same tab, like Tern's Files pane: `cd` there, or click another terminal, and the panel updates without reopening. Open dialogs and the current page stay; **Refresh** reads the folder again.
-- 👁️ **Read-only Chat Preview** — Select an OMP or Claude Code chat and choose **Preview** (or press `Space` in Projects) to read it in a drawer inside the panel without starting the agent: your messages on the right, the agent's on the left, tool calls condensed to one line, the newest part of long chats. The drawer follows your selection; `Esc`, `Space` or its close button closes it.
-- **Resume placement** — Under **Projects Settings → Chats → Resume chats**, choose **New tab** (default), **Split right**, **Split down**, or **New window** (local desktop only). This choice is independent of New chat placement. Both choices are remembered across plugin updates. Chats that use an external app still open there.
-- 🗄️ **Local Archiving & Safe Deletion** — Archive threads to hide them without losing data, or permanently delete sessions via verified native CLI calls.
-
-Changing a project's name or source folders does not discard its existing indexed chats. When source folders change, existing automatic memberships (including archived chats) are retained in the durable library; project lists and scoped search keep using them after an index rebuild. New chats still follow the configured folders, so reusing an old path does not attach unrelated new chats. Explicit **Move to project** and **No project** choices take precedence. Original transcripts and their recorded working directories are not rewritten.
-
-For chats already hidden by a folder change made before this fix, find them in **All history** and use **Move to project** to restore their association.
-
-![tern-projects details, menus, and search results](docs/screenshots/showcase-details.png)
-
-## Workspaces (optional)
-
-Install [OVNFS](https://github.com/stencil-hq/ovnfs) to add a **Workspaces** tab for disposable checkouts, grouped by your Projects folders. The tab is hidden when OVNFS is not installed; after installing it, press **Refresh** (`Ctrl+R`) without reopening the panel. Discovery checks `PATH`, `~/.local/bin`, and Windows `%LOCALAPPDATA%\Programs\ovnfs`.
-
-Create or fork workspaces, inspect source changes and unreturned commits, preview applying changes, save commits as a new branch, and remove checkouts. Unassigned workspaces offer **Add as project**. Git subfolder projects explicitly capture the whole repository. **New chat** uses your default harness or the same harness picker as Projects, starting in the checkout.
-
-OVNFS is never started automatically: a stopped daemon offers **Start**, and errors show their reason. Workspaces polls only while its view is visible; agent status comes from Tern's native agent model, not a specific harness. Applying or removing is blocked while agents are working or waiting for input; removal also requires closing live agent panes. Preview and removal confirmations are revalidated, and operations are never replayed after a plugin reload. Removal also deletes ignored, cached, and oversized files that are not counted as source changes.
-
-After one initial visibility check, the window agent bridge is queried only while Workspaces is visible. If window agent data is unavailable, the checkout list still loads after a short wait and shows an agent-status notice; apply and removal still require a fresh Tern agent check.
-
-The workspace UI has been verified on **Linux only**. macOS and Windows have not been tested interactively.
+- **New chat & Resume placement** — Under **Projects Settings**, choose **New tab** (default), **Split right**, **Split down**, or **New window** (local desktop only) independently for new chats and resumed chats. Chats that use an external app still open there.
+- 🗄️ **Local Archiving & Safe Deletion** — Archive threads to hide them without losing data, or permanently delete sessions via verified native CLI calls with previews and revalidation.
+- 🧰 **Workspaces (optional)** — Install [OVNFS](https://github.com/stencil-hq/ovnfs) to add a **Workspaces** tab for disposable checkouts grouped by your Projects folders, with source-change previews, apply, fork, and guarded removal.
 
 ---
 
 ## Keyboard-First Controls
 
-Default controls are listed below. Tern’s preset and your overrides can change global shortcuts; **Settings → Global shortcuts** shows the bindings actually in effect.
+Default controls are listed below. Tern's preset and your overrides can change global shortcuts; **Settings → Global shortcuts** shows the bindings actually in effect. Tern's own preset uses `⌘N` for **New window**, so Projects binds New chat to `⇧⌘N` (macOS) and `Ctrl+Alt+N` elsewhere; rebind any of these in Tern Settings → Keyboard under **Projects**.
 
 | Action | macOS | Windows / Linux |
 |---|---|---|
-| **Toggle Projects sidebar** | `⌘ ⌥ S` | `Ctrl + Alt + S` |
+| **Toggle Projects sidebar** | `⇧ ⌘ B` | `Ctrl + Shift + B` |
 | **Search everywhere** | `⌃ ⌥ ⌘ S` | `Ctrl + Alt + Shift + S` |
 | **Cycle views** (Projects ➔ Found ➔ Search ➔ Settings) | `Tab` / `Shift + Tab` | `Tab` / `Shift + Tab` |
 | **Quick Search** from Projects or Settings | `/` | `/` |
-| **New chat** (in current project/folder) | `⌘ N` | `Ctrl + N` |
-| **New chat with…** (choose harness) | `⇧ ⌘ N` | `Shift + Ctrl + N` |
+| **New chat** (place picker, works with sidebar hidden) | `⇧ ⌘ N` | `Ctrl + Alt + N` |
+| **New chat with…** (choose harness) | `⌥ ⇧ ⌘ N` | `Ctrl + Alt + Shift + N` |
+| **Open chats…** (quick switcher) | `⌥ ⌘ O` | `Ctrl + Alt + O` |
+| **Next / previous open chat** | `⌃ ⌥ ⌘ ]` / `⌃ ⌥ ⌘ [` | `Ctrl + Alt + Shift + ]` / `Ctrl + Alt + Shift + [` |
 | **Resume chat** | `Enter` | `Enter` |
 | **Preview chat** (OMP, Claude Code) | `Space` | `Space` |
 | **Fold / unfold project** | `←` / `→` | `←` / `→` |
@@ -111,7 +144,7 @@ Inside any text field, standard terminal editing shortcuts just work (`⌘A`/`Ct
 
 ### Customize global shortcuts
 
-In Projects Settings, scroll to **Global shortcuts** and choose **Edit in Tern**. In Tern Settings, choose **Keyboard** and search for **Projects**. Use Tern’s shortcut recorder to add or remove bindings. Projects refreshes the displayed bindings while its Settings page is open, including multiple shortcuts and key sequences.
+In Projects Settings, scroll to **Global shortcuts** and choose **Edit in Tern**. In Tern Settings, choose **Keyboard** and search for **Projects**. Use Tern's shortcut recorder to add or remove bindings. Projects refreshes the displayed bindings while its Settings page is open, including multiple shortcuts and key sequences.
 
 Tern currently omits some unbound plugin commands from its Keyboard page. For those, use the copy button beside the command, then **Open settings.json**. Merge the desired entries into your existing `keybinds` object, for example:
 
@@ -125,7 +158,7 @@ Tern currently omits some unbound plugin commands from its Keyboard page. For th
 }
 ```
 
-These are examples, not new defaults. User bindings replace an occupied chord, so choose keys deliberately. Tern owns persistence and keymap precedence; Projects does not keep a separate shortcut configuration. See [Tern’s keymap layering](https://docs.stencil.so/tern/guides/commands.html#keymap-layering).
+These are examples, not new defaults. User bindings replace an occupied chord, so choose keys deliberately. Tern owns persistence and keymap precedence; Projects does not keep a separate shortcut configuration. See [Tern's keymap layering](https://docs.stencil.so/tern/guides/commands.html#keymap-layering).
 
 **Panel controls** such as arrows, Tab, New chat, and Refresh remain fixed, apply only inside the panel, and are listed separately from editable global shortcuts.
 
@@ -146,6 +179,22 @@ OMP keeps one history entry per distinct prompt and associates it with the most 
 
 Permanent deletion refuses unknown history schemas or triggers, ambiguous source identities, busy stores, and stale confirmations. History cleanup is checked under a write transaction before transcripts are removed; unrelated chats, unattributed prompt history, and project files are retained. Filesystem removal and SQLite commit are not crash-atomic: a process crash or later filesystem/commit failure can leave partial cleanup. Such failures are reported, and the plugin does not automatically retry.
 
+Remote chats are never deleted from the local sidebar: **Delete permanently…** is refused for remote UIDs; use **Forget** on the host to remove only the local mirror and index rows.
+
+---
+
+## Workspaces (optional)
+
+Install [OVNFS](https://github.com/stencil-hq/ovnfs) to add a **Workspaces** tab for disposable checkouts, grouped by your Projects folders. The tab is hidden when OVNFS is not installed; after installing it, press **Refresh** (`Ctrl+R`) without reopening the panel. Discovery checks `PATH`, `~/.local/bin`, and Windows `%LOCALAPPDATA%\Programs\ovnfs`.
+
+Create or fork workspaces, inspect source changes and unreturned commits, preview applying changes, save commits as a new branch, and remove checkouts. Unassigned workspaces offer **Add as project**. Git subfolder projects explicitly capture the whole repository. **New chat** uses your default harness or the same harness picker as Projects, starting in the checkout.
+
+OVNFS is never started automatically: a stopped daemon offers **Start**, and errors show their reason. Workspaces polls only while its view is visible; agent status comes from Tern's native agent model, not a specific harness. Applying or removing is blocked while agents are working or waiting for input; removal also requires closing live agent panes. Preview and removal confirmations are revalidated, and operations are never replayed after a plugin reload. Removal also deletes ignored, cached, and oversized files that are not counted as source changes.
+
+After one initial visibility check, the window agent bridge is queried only while Workspaces is visible. If window agent data is unavailable, the checkout list still loads after a short wait and shows an agent-status notice; apply and removal still require a fresh Tern agent check.
+
+The workspace UI has been verified on **Linux only**. macOS and Windows have not been tested interactively.
+
 ---
 
 ## How It Works
@@ -153,12 +202,13 @@ Permanent deletion refuses unknown history schemas or triggers, ambiguous source
 - **Read-only indexing**: indexing and search never alter project files or original transcripts. Only explicitly confirmed permanent chat deletion removes verified harness-owned data.
 - **Fast SQLite FTS**: Full-text indexing runs in a separate local SQLite database (`index.sqlite`), refreshing in the background every two minutes.
 - **Durable Library**: Your custom projects, icons, pins, and preferences are stored in an independent `library.sqlite` so reindexing the cache never wipes your setup.
+- **Local-first remote mirrors**: remote history is mirrored only for harness history folders, over non-interactive SSH with `rsync`, and is never required to open the sidebar. Remote chats resume through `ssh -t` in a local Tern tab.
 
 ---
 
 ## Contributing
 
-Contributions are welcome! AI-assisted bug-fix PRs require an issue; enhancement PRs do not. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and submission details.
+Contributions are welcome! AI-assisted bug-fix PRs require an issue; enhancement PRs do not. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and submission details, and [docs/invariants.md](docs/invariants.md) for the project's core safety and behavior contracts.
 
 ---
 

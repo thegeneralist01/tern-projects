@@ -31,7 +31,7 @@ pub fn open(db_path: &Path) -> Result<(Connection, Library)> {
     // background indexing commits new chats while this response is assembled.
     conn.execute_batch("BEGIN DEFERRED;")?;
     if !ignores.is_empty() {
-        let mut stmt = conn.prepare("SELECT uid,cwd,project_root,worktree_root FROM sessions")?;
+        let mut stmt = conn.prepare("SELECT uid,cwd,project_root,worktree_root FROM sessions WHERE host=''")?;
         let mut insert = conn.prepare("INSERT INTO temp.ignored_uids(uid) VALUES(?)")?;
         let mut records = stmt.query([])?;
         while let Some(r) = records.next()? {
@@ -63,6 +63,7 @@ fn rows(conn: &Connection, sql: &str, values: &[SqlValue], home: &str) -> Result
             })?;
             Ok(SessionJson {
                 uid: r.get(0)?,
+                host: r.get(19)?,
                 agent: r.get(1)?,
                 id: r.get(2)?,
                 title: r.get(3)?,
@@ -90,7 +91,7 @@ fn rows(conn: &Connection, sql: &str, values: &[SqlValue], home: &str) -> Result
     Ok(rows)
 }
 fn select(snippet: &str) -> String {
-    format!("SELECT {COLUMNS},{snippet},cs.pinned_ms,cs.archived_ms,COALESCE(cs.assignment,'automatic'),cs.project_id FROM sessions s")
+    format!("SELECT {COLUMNS},{snippet},cs.pinned_ms,cs.archived_ms,COALESCE(cs.assignment,'automatic'),cs.project_id,s.host FROM sessions s")
 }
 fn page(limit: i64, offset: i64) -> Result<()> {
     anyhow::ensure!(
@@ -103,14 +104,14 @@ fn members(conn: &Connection, lib: &Library, project_id: &str) -> Result<()> {
     lib.project(project_id)?;
     let mut membership = lib.membership()?;
     conn.execute_batch("CREATE TEMP TABLE project_members(uid TEXT PRIMARY KEY);")?;
-    let mut stmt = conn.prepare(&format!("SELECT s.uid,s.cwd,COALESCE(cs.assignment,'automatic'),cs.project_id FROM sessions s{JOIN}WHERE {VISIBLE}"))?;
+    let mut stmt = conn.prepare(&format!("SELECT s.uid,s.cwd,COALESCE(cs.assignment,'automatic'),cs.project_id,s.host FROM sessions s{JOIN}WHERE {VISIBLE}"))?;
     let mut insert = conn.prepare("INSERT INTO project_members(uid) VALUES(?)")?;
     let mut records = stmt.query([])?;
     while let Some(r) = records.next()? {
         let uid: String = r.get(0)?;
         let cwd: String = r.get(1)?;
         let assignment: String = r.get(2)?;
-        if membership.matches(project_id, &uid, &cwd, &assignment, r.get(3)?) {
+        if membership.matches(project_id, &uid, &cwd, &r.get::<_, String>(4)?, &assignment, r.get(3)?) {
             insert.execute([uid])?;
         }
     }
@@ -180,6 +181,7 @@ pub fn query(db_path: &Path, home: &str, q: Query<'_>) -> Result<Value> {
         values.push(fts.clone().into());
     }
     if q.scope != "all" {
+        conditions.push("s.host=''".into());
         let (column, roots) = scope_roots(q.scope, q.cwd, home);
         conditions.push(format!("{column} IN ({})", vec!["?"; roots.len()].join(",")));
         values.extend(roots.into_iter().map(SqlValue::from));
@@ -263,7 +265,7 @@ fn projection(
     let recent_roots = recent_cwd.map(|cwd| scope_roots("workspace", cwd, home).1);
     let recents: Vec<_> = sessions
         .iter()
-        .filter(|s| recent_roots.as_ref().is_none_or(|roots| roots.contains(&s.worktree_root)))
+        .filter(|s| recent_roots.as_ref().is_none_or(|roots| s.host.is_empty() && roots.contains(&s.worktree_root)))
         .take(recent as usize)
         .collect();
     let pinned = rows(
@@ -288,6 +290,7 @@ fn projection(
                         &p.id,
                         &s.uid,
                         &s.cwd,
+                        &s.host,
                         &s.assignment.mode,
                         s.assignment
                             .project_id
@@ -315,8 +318,8 @@ fn projection(
         let mut groups: Vec<Value> = Vec::new();
         let mut positions = std::collections::HashMap::new();
         for s in &sessions {
-            let pos=*positions.entry(s.project_root.as_str()).or_insert_with(|| {
-                let pos=groups.len(); groups.push(json!({"root":s.project_root,"label":s.project_label,"count":0,"updated_ms":s.updated_ms,"sessions":[]})); pos
+            let pos=*positions.entry((s.host.as_str(), s.project_root.as_str())).or_insert_with(|| {
+                let pos=groups.len(); groups.push(json!({"root":s.project_root,"host":s.host,"label":s.project_label,"count":0,"updated_ms":s.updated_ms,"sessions":[]})); pos
             });
             let g = &mut groups[pos];
             let count = g["count"].as_i64().context("invalid group count")?;

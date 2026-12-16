@@ -28,8 +28,10 @@ local function fixture()
 			if path == "./lib/workspace-agents" then return load("lib/workspace-agents") end
 			if path == "../lib/updates" or path == "./lib/updates" or path == "./updates" then return updates end
 			if path == "./lib/fmt" or path == "../lib/fmt" then return {pct = function(v) return v end, unpct = function(v) return v end} end
-			-- The followed terminal folder stays inert here; scripts/test_follow_cwd.py covers it.
+			-- The followed terminal folder and window sidebar stay inert here.
 			if path == "./lib/follow-cwd" then return {start = function() end, track = function() end} end
+			if path == "./lib/live-agents" then return {start = function() end} end
+			if path == "./lib/sidebar" then return {start = function() end, toggle = function() end, show = function() end, hide = function() end} end
 			return {}
 		end}, {__index = getfenv()})
 		setfenv(chunk, environment)
@@ -44,7 +46,7 @@ local function fixture()
 			focused = function() return f.focused end,
 		},
 		hosts = {current = function() return {kind = "local"} end},
-		settings = {get = function() return f.agents end},
+		settings = {get = function() return f.agents end, keybinds = function() return {} end, bind = function() end},
 		layout = {
 			new_tab = function(_, opts) f.tabs += 1; f.tab_opts = opts; return 70 end,
 			split = function(_, target, dir, opts)

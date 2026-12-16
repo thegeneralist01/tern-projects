@@ -9,6 +9,20 @@ local picker = require("./picker")
 local ui = tern.ui
 local editor = {}
 
+-- Remote source folders are stored as `ssh://<host><absolute remote path>`.
+local function remote_parts(folder: string): (string?, string?)
+	if type(folder) ~= "string" or string.sub(folder, 1, 6) ~= "ssh://" then return nil, nil end
+	local host, path = string.match(string.sub(folder, 7), "^([^/]+)(/.*)$")
+	return host, path
+end
+editor.remote_parts = remote_parts
+local function folder_text(folder: string): string
+	local host, path = remote_parts(folder)
+	if host then return host .. " · " .. tostring(path) end
+	return fmt.path(folder)
+end
+editor.folder_text = folder_text
+
 local ICONS = {
 	{id = "folder", label = "Folder"},
 	{id = "code", label = "Code"},
@@ -26,8 +40,10 @@ function editor.new(project: any?): any
 	local missing = {}
 	for _, path in p.folders or {} do
 		table.insert(folders, path)
-		local ok, exists = pcall(tern.fs.exists, path)
-		if ok and not exists then missing[path] = true end
+		if not remote_parts(path) then
+			local ok, exists = pcall(tern.fs.exists, path)
+			if ok and not exists then missing[path] = true end
+		end
 	end
 	return {
 		id = p.id,
@@ -52,7 +68,8 @@ end
 function editor.add_folder(d: any, path: string)
 	if not table.find(d.folders, path) then table.insert(d.folders, path) end
 	if not d.name_touched and not string.match(d.name.text, "%S") then
-		tf.set(d.name, fmt.basename(fmt.path(path)))
+		local _, remote_path = remote_parts(path)
+		tf.set(d.name, fmt.basename(remote_path or fmt.path(path)))
 		d.selected_all = true
 	end
 end
@@ -65,7 +82,7 @@ function editor.controls(d: any): {string}
 		if i > 1 then table.insert(out, "primary=" .. tostring(i)) end
 		table.insert(out, "remove-folder=" .. tostring(i))
 	end
-	table.insert(out, "add-folder"); table.insert(out, "cancel"); table.insert(out, "save")
+	table.insert(out, "add-folder"); table.insert(out, "add-remote-folder"); table.insert(out, "cancel"); table.insert(out, "save")
 	return out
 end
 
@@ -90,6 +107,7 @@ function editor.action(d: any, act: string, value: string?): string?
 		table.remove(d.folders, tonumber(value) or 0)
 		focus_valid(d)
 	elseif act == "add-folder" then return "browse"
+	elseif act == "add-remote-folder" then return "browse-remote"
 	elseif act == "save" then
 		d.attempted = true
 		if editor.valid(d) then return "save" end
@@ -170,17 +188,22 @@ function editor.view(d: any, busy: boolean): any
 
 	table.insert(body, c.label("Source folders", if #d.folders > 1 then tostring(#d.folders) .. " folders" else nil))
 	local rows = {}
+	local remote_count = 0
 	for i, path in d.folders do
+		local host, remote_path = remote_parts(path)
+		if host then remote_count += 1 end
 		local missing = d.missing and d.missing[path]
+		local icon = if host then "server" elseif missing then "warn" elseif i == 1 then "folder-open" else "folder"
+		local title = if host then "Remote folder on " .. host .. ": " .. tostring(remote_path) elseif missing then path .. " — Folder not found" else path
 		local kids: {any} = {
-			ui.node("icon", {name = if missing then "warn" elseif i == 1 then "folder-open" else "folder", tone = if missing then "warning" else nil, title = if missing then "Folder not found" else nil}),
-			ui.node("text", {text = fmt.path(path), truncate = "middle", title = path .. (if missing then " — Folder not found" else ""), role = "tern-projects.path", grow = 1}),
+			ui.node("icon", {name = icon, tone = if missing then "warning" else nil, title = if missing then "Folder not found" elseif host then "Remote folder" else nil}),
+			ui.node("text", {text = folder_text(path), truncate = "middle", title = title, role = "tern-projects.path", grow = 1}),
 		}
 		local primary = if i == 1
-			then ui.el("span", {class = "tp-tag", text = "Primary", title = "New chats start here"})
+			then ui.el("span", {class = "tp-tag", text = "Primary", title = if host then "New chats start here on " .. host else "New chats start here"})
 			else c.icon_button("arrow-up", act("primary=" .. tostring(i)), "Make primary", {variant = "ghost", size = "xs", focused = f == "primary=" .. tostring(i), disabled = busy})
 		table.insert(kids, ui.el("div", {class = "tp-folder-slot"}, {primary}))
-		table.insert(kids, c.icon_button("x", act("remove-folder=" .. tostring(i)), "Remove " .. fmt.path(path), {variant = "ghost", size = "xs", focused = f == "remove-folder=" .. tostring(i), disabled = busy}))
+		table.insert(kids, c.icon_button("x", act("remove-folder=" .. tostring(i)), "Remove " .. folder_text(path), {variant = "ghost", size = "xs", focused = f == "remove-folder=" .. tostring(i), disabled = busy}))
 		table.insert(rows, ui.el("div", {key = path, class = "tp-folder" .. (if i == 1 then " primary" else "")}, kids))
 	end
 	if #d.folders == 0 then
@@ -191,10 +214,13 @@ function editor.view(d: any, busy: boolean): any
 	end
 	table.insert(body, ui.el("div", {class = "tp-folders"}, rows))
 	if #d.folders > 0 then
-		table.insert(body, c.note("New chats start in the primary folder. Chats from " .. (if #d.folders == 1 then "this folder" else "these folders") .. ", including subfolders, appear here."))
+		local note = "New chats start in the primary folder. Chats from " .. (if #d.folders == 1 then "this folder" else "these folders") .. ", including subfolders, appear here."
+		if remote_count > 0 then note ..= " Remote folders open chats on their host over SSH." end
+		table.insert(body, c.note(note))
 	end
 	table.insert(body, ui.el("div", {class = "tp-row"}, {
 		c.button("Add folder…", act("add-folder"), {icon = "plus", size = "sm", focused = f == "add-folder", disabled = busy}),
+		c.button("Add remote folder…", act("add-remote-folder"), {icon = "server", size = "sm", focused = f == "add-remote-folder", disabled = busy}),
 	}))
 	if d.error then table.insert(body, c.banner("editor-error", "error", "warn", d.error)) end
 	local save_label = if d.id then "Save changes" else "Create project"

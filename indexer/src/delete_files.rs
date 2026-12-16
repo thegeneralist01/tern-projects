@@ -272,7 +272,7 @@ pub(super) fn cached_owned_sources(
             std::path::MAIN_SEPARATOR
         );
         let mut statement = conn.prepare(
-            "SELECT source FROM sources WHERE agent=?1 AND substr(source,1,length(?2))=?2",
+            "SELECT source FROM sources WHERE host='' AND agent=?1 AND substr(source,1,length(?2))=?2",
         )?;
         let rows = statement
             .query_map(params![agent, prefix], |r| r.get::<_, String>(0))?

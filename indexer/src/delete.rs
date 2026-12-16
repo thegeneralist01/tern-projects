@@ -114,7 +114,9 @@ pub fn execute(
 
 fn lookup(db_path: &Path, uid: &str) -> Result<Chat> {
     let conn = crate::db::open_readonly(db_path)?;
-    conn.query_row("SELECT s.uid,s.agent,s.id,s.source,s.title,v.version FROM sessions s JOIN sources v ON v.source=s.source WHERE s.uid=?1", [uid], |r| {
+    let host: Option<String> = conn.query_row("SELECT host FROM sessions WHERE uid=?", [uid], |r| r.get(0)).optional()?;
+    ensure!(host.as_deref().is_none_or(str::is_empty), "Remote chats cannot be permanently deleted; delete them on their host or use remote-forget");
+    conn.query_row("SELECT s.uid,s.agent,s.id,s.source,s.title,v.version FROM sessions s JOIN sources v ON v.source=s.source AND v.host=s.host WHERE s.uid=?1", [uid], |r| {
         Ok(Chat{uid:r.get(0)?,agent:r.get(1)?,id:r.get(2)?,source:r.get(3)?,title:r.get(4)?,version:r.get(5)?})
     }).optional()?.context("Chat is no longer indexed; refresh before deleting")
 }
@@ -163,7 +165,7 @@ fn validate_cached_dependents(db_path: &Path, chat: &Chat, plan: &Plan) -> Resul
         let conn = crate::db::open_readonly(db_path)?;
         for id in &plan.ids {
             let mut statement =
-                conn.prepare("SELECT source FROM sessions WHERE agent=?1 AND id=?2")?;
+                conn.prepare("SELECT source FROM sessions WHERE host='' AND agent=?1 AND id=?2")?;
             let sources = statement
                 .query_map(params![chat.agent, id], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -263,7 +265,7 @@ fn cleanup_cache(db_path: &Path, chat: &Chat, plan: &Plan) -> Result<Vec<String>
     let tx = conn.transaction()?;
     let mut uids = vec![];
     for id in ids {
-        let mut stmt = tx.prepare("SELECT uid,source FROM sessions WHERE agent=?1 AND id=?2")?;
+        let mut stmt = tx.prepare("SELECT uid,source FROM sessions WHERE host='' AND agent=?1 AND id=?2")?;
         let rows = stmt
             .query_map(params![chat.agent, id], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -271,8 +273,8 @@ fn cleanup_cache(db_path: &Path, chat: &Chat, plan: &Plan) -> Result<Vec<String>
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
         for (uid, source) in rows {
-            crate::db::delete_by_source(&tx, &source)?;
-            tx.execute("DELETE FROM sources WHERE source=?1", [&source])?;
+            crate::db::delete_by_source(&tx, &source, "")?;
+            tx.execute("DELETE FROM sources WHERE host='' AND source=?1", [&source])?;
             tx.execute("DELETE FROM library.chat_state WHERE uid=?1", [&uid])?;
             tx.execute("DELETE FROM library.project_chats WHERE uid=?1", [&uid])?;
             uids.push(uid);
@@ -283,7 +285,7 @@ fn cleanup_cache(db_path: &Path, chat: &Chat, plan: &Plan) -> Result<Vec<String>
             _ => None,
         };
         if let Some(source) = source {
-            tx.execute("DELETE FROM sources WHERE source=?1", [source])?;
+            tx.execute("DELETE FROM sources WHERE host='' AND source=?1", [source])?;
         }
         // A child annotation can outlive its disposable cache row.
         let uid = format!("{}:{}", chat.agent, id);
@@ -295,13 +297,13 @@ fn cleanup_cache(db_path: &Path, chat: &Chat, plan: &Plan) -> Result<Vec<String>
     }
     if let Operation::Files(files) = &plan.operation {
         for source in files::cached_owned_sources(files, &chat.agent, &tx)? {
-            let mut statement = tx.prepare("SELECT uid FROM sessions WHERE source=?1")?;
+            let mut statement = tx.prepare("SELECT uid FROM sessions WHERE host='' AND source=?1")?;
             let owned_uids = statement
                 .query_map([&source], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             drop(statement);
-            crate::db::delete_by_source(&tx, &source)?;
-            tx.execute("DELETE FROM sources WHERE source=?1", [&source])?;
+            crate::db::delete_by_source(&tx, &source, "")?;
+            tx.execute("DELETE FROM sources WHERE host='' AND source=?1", [&source])?;
             for uid in owned_uids {
                 tx.execute("DELETE FROM library.chat_state WHERE uid=?1", [&uid])?;
                 tx.execute("DELETE FROM library.project_chats WHERE uid=?1", [&uid])?;

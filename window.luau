@@ -9,19 +9,17 @@ local fmt = require("./lib/fmt")
 local resume = require("./lib/resume")
 local updates = require("./lib/updates")
 require("./lib/workspace-agents").start()
+require("./lib/live-agents").start()
 local unpct = fmt.unpct
 local follow = require("./lib/follow-cwd")
 follow.start()
+local sidebar = require("./lib/sidebar")
+sidebar.start()
+local open_chats = require("./lib/open-chats")
 
 local KIND = "tern-projects.panel"
-local WIDTH = 44
--- The side of its neighbor the last panel closed by its shortcut occupied; a new panel opens there.
-local SIDE_KEY = "panel-side:v1"
 
 local LAUNCH_CLAIM_LIFETIME = 10 -- seconds; must match the panel's one-shot claim lifetime
--- Per-pane state for toggle tracking.
-local last_mode: { [number]: string } = {}
-local prev_focus: { [number]: number } = {}
 
 -- Look a pane up through the window's pane list: cx.session:pane(id) can return nil for a live pane.
 local function find_pane(cx: SessionContext, id: number?): PaneInfo?
@@ -32,113 +30,29 @@ local function find_pane(cx: SessionContext, id: number?): PaneInfo?
 	return nil
 end
 
--- Which side of its split sibling `pane` sits on; nil when it is the tab's only tiled pane.
-local function panel_side(cx: SessionContext, tab: number, pane: number): string?
-	local layout = cx.session:layout(tab)
-	local function find(node: any, split: string?, index: number): string?
-		if node.pane == pane then
-			if split == "right" then return if index == 1 then "left" else "right" end
-			if split == "down" then return if index == 1 then "up" else "down" end
-			return nil
-		end
-		for i = 1, 2 do
-			if node[i] then
-				local side = find(node[i], node.split, i)
-				if side then return side end
-			end
-		end
-		return nil
-	end
-	return if layout then find(layout.root, nil, 0) else nil
+-- The focused pane's folder, unless the Projects panel itself is focused.
+local function focused_cwd(cx: SessionContext): string
+	local f = cx.session:focused()
+	if f == nil then return "" end
+	local p = find_pane(cx, f)
+	if p == nil or p.block == KIND then return "" end
+	return if type(p.cwd) == "string" then p.cwd else ""
 end
 
--- Toggle or open the projects panel in `mode` for the current tab.
+-- Show the sidebar if hidden and send a command event to its panel.
+local function panel_event(cx: SessionContext, act: string, value: any?)
+	local panel = sidebar.show(cx, "projects", focused_cwd(cx))
+	if panel == nil then return end
+	cx.session:event(panel, { ev = "action", id = "main", act = act, value = value })
+end
+
+-- Toggle the omnipresent sidebar, or switch its mode for the shown tab.
 local function toggle(cx: SessionContext, mode: string)
 	local f = cx.session:focused()
 	local fi = find_pane(cx, f)
-	local tab = fi ~= nil and fi.tab or nil
-	if tab == nil then
-		return
-	end
-
-	-- Find an existing panel pane on this tab.
-	local panel: number? = nil
-	for _, p in cx.session:panes() do
-		if p.block == KIND and p.tab == tab then
-			panel = p.pane
-			break
-		end
-	end
-
-	if panel ~= nil then
-		-- After a plugin reload the mode is unknown; the Projects shortcut on a focused panel still closes it,
-		-- while Search and Settings still switch it.
-		if f == panel and (last_mode[panel] or "projects") == mode then
-			-- Same key again while panel is focused: close it, remembering where it was.
-			local side = panel_side(cx, tab, panel)
-			if side then pcall(tern.kv.set, SIDE_KEY, side) end
-			cx.layout:close(panel)
-			local pf = prev_focus[panel]
-			if pf ~= nil then
-				-- Try to refocus the previous pane.
-				for _, p in cx.session:panes() do
-					if p.pane == pf then
-						cx.layout:focus(pf)
-						break
-					end
-				end
-			end
-			return
-		end
-		-- Retarget the existing panel to the new mode/cwd.
-		local new_cwd = (f ~= panel and fi ~= nil) and (fi.cwd or "") or ""
-		cx.session:event(panel, {
-			ev = "action",
-			id = "main",
-			act = "open=" .. mode .. ":" .. new_cwd,
-			value = mode .. ":" .. new_cwd,
-		})
-		cx.layout:focus(panel)
-		last_mode[panel] = mode
-		if f ~= panel then
-			prev_focus[panel] = f :: number
-			follow.track(fi)
-		end
-		return
-	end
-
-	-- Create a new panel.
-	pcall(tern.fs.remove, tern.plugin.data .. "/panel-cols")
-	local new_cwd = fi ~= nil and (fi.cwd or "") or ""
-	local ok_side, saved_side = pcall(tern.kv.get, SIDE_KEY)
-	local side: string = if ok_side and (saved_side == "right" or saved_side == "up" or saved_side == "down") then saved_side else "left"
-	local new_pane = cx.layout:split(f :: number, side :: any, { block = KIND, args = { mode, new_cwd } })
-	if new_pane == nil then
-		-- Tern 0.9.5 cannot resolve some live pane ids passed back to split; open beside the focused pane instead.
-		new_pane = cx:new_block(KIND, { mode, new_cwd }, "split")
-	end
-	if new_pane == nil then
-		cx:toast("error", "Projects block unavailable", "tern plugin list")
-		return
-	end
-	last_mode[new_pane] = mode
-	prev_focus[new_pane] = f :: number
-	follow.track(fi)
-
-	-- After the block reports its width, resize the split.
-	tern.timer(400, function(cx2: SessionContext)
-		local ok, data = pcall(tern.fs.read, tern.plugin.data .. "/panel-cols")
-		if not ok then
-			return
-		end
-		local c = tonumber(data)
-		-- Only a side panel is narrowed, from the edge that faces its neighbor. Read where it actually
-		-- landed: the fallback above cannot choose a side.
-		local placed = panel_side(cx2, tab :: number, new_pane :: number)
-		if c ~= nil and c > WIDTH + 2 and (placed == "left" or placed == "right") then
-			cx2.layout:resize(new_pane :: number, if placed == "left" then "right" else "left", -(c - WIDTH))
-		end
-	end)
+	local cwd = if fi ~= nil and fi.block ~= KIND then (fi.cwd or "") else ""
+	if fi ~= nil then follow.track(fi) end
+	sidebar.toggle(cx, mode, cwd)
 end
 
 -- User overrides take precedence over plugin defaults. Migrate only exact old actions.
@@ -161,6 +75,19 @@ local function migrate_keybinds(cx: SessionContext)
 			end
 			if changed then cx.settings:bind(chord, actions) end
 		end
+	end
+	-- The sidebar toggle defaults to ⇧⌘B (Ctrl+Shift+B elsewhere). Tern's preset
+	-- owns that chord (new browser picture-in-picture), so a plugin default
+	-- cannot take it: write the user override once unless the user already
+	-- bound the chord to something.
+	local read_ok, marker = pcall(tern.kv.get, "sidebar-keybind:v1")
+	if not (read_ok and marker) then
+		local chord = if tern.runtime.os == "macos" then "shift+cmd+b" else "ctrl+shift+b"
+		local ok, binds = pcall(function() return cx.settings:keybinds() end)
+		if ok and type(binds) == "table" and binds[chord] == nil then
+			pcall(function() cx.settings:bind(chord, "plugin.tern-projects.projects") end)
+		end
+		pcall(tern.kv.set, "sidebar-keybind:v1", true)
 	end
 end
 
@@ -205,7 +132,7 @@ tern.command({
 	id = "projects",
 	title = "Projects",
 	icon = "folder",
-	keys = { if tern.runtime.os == "macos" then "cmd+alt+s" else "ctrl+alt+s" },
+	keys = { if tern.runtime.os == "macos" then "shift+cmd+b" else "ctrl+shift+b" },
 	run = function(cx)
 		migrate_keybinds(cx)
 		toggle(cx, "projects")
@@ -230,19 +157,65 @@ tern.command({
 	run = function(cx) toggle(cx, "settings") end,
 })
 
--- Clean up tracking state when a pane closes.
-tern.on("pane_closed", function(ev: any, _cx: any)
-	last_mode[ev.pane] = nil
-	prev_focus[ev.pane] = nil
-end)
+-- Global New chat: opens the place picker even when the sidebar is hidden.
+-- Tern's preset owns Cmd+N (New window), so the default chords are ⇧⌘N / ⌥⌘N on macOS.
+tern.command({
+	id = "new-chat",
+	title = "Projects: New chat",
+	icon = "pen",
+	keys = { if tern.runtime.os == "macos" then "shift+cmd+n" else "ctrl+alt+n" },
+	run = function(cx)
+		migrate_keybinds(cx)
+		panel_event(cx, "new-chat-launcher", tern.json.encode({ choose = false, cwd = focused_cwd(cx) }))
+	end,
+})
+tern.command({
+	id = "new-chat-with",
+	title = "Projects: New chat with…",
+	icon = "sparkle",
+	keys = { if tern.runtime.os == "macos" then "alt+shift+cmd+n" else "ctrl+alt+shift+n" },
+	run = function(cx)
+		migrate_keybinds(cx)
+		panel_event(cx, "new-chat-launcher", tern.json.encode({ choose = true, cwd = focused_cwd(cx) }))
+	end,
+})
+
+-- Open chats: quick switcher and cycling across this window's sessions and tabs.
+tern.command({
+	id = "open-chats",
+	title = "Projects: Open chats…",
+	icon = "activity",
+	keys = { if tern.runtime.os == "macos" then "alt+cmd+o" else "ctrl+alt+o" },
+	run = function(cx)
+		panel_event(cx, "open-chats", tern.json.encode({ chats = open_chats.list(cx) }))
+	end,
+})
+tern.command({
+	id = "next-open-chat",
+	title = "Projects: Next open chat",
+	icon = "activity",
+	keys = { if tern.runtime.os == "macos" then "ctrl+alt+cmd+]" else "ctrl+alt+shift+]" },
+	run = function(cx) open_chats.cycle(cx, 1) end,
+})
+tern.command({
+	id = "prev-open-chat",
+	title = "Projects: Previous open chat",
+	icon = "activity",
+	keys = { if tern.runtime.os == "macos" then "ctrl+alt+cmd+[" else "ctrl+alt+shift+[" },
+	run = function(cx) open_chats.cycle(cx, -1) end,
+})
+
 
 local function publish_shortcuts(cx: SessionContext, pane: number)
 	local ok, keymap = pcall(function() return cx.actions:keys() end)
-	local bindings: {[string]: {string}} = {projects = {}, search = {}, settings = {}}
+	local bindings: {[string]: {string}} = {
+		projects = {}, search = {}, settings = {}, ["new-chat"] = {}, ["new-chat-with"] = {},
+		["open-chats"] = {}, ["next-open-chat"] = {}, ["prev-open-chat"] = {},
+	}
 	if ok then
 		for chord, actions in keymap do
 			for _, id in actions do
-				local name = string.match(id, "^plugin%.tern%-projects%.([a-z]+)$")
+				local name = string.match(id, "^plugin%.tern%-projects%.([a-z%-]+)$")
 				if name and bindings[name] then table.insert(bindings[name], chord) end
 			end
 		end

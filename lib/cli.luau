@@ -77,6 +77,10 @@ function cli.request(payload: any, cb: (data: any?, err: string?) -> (), should_
 		["delete-preview"] = 120000,
 		delete = 180000,
 		workspaces = 180000,
+		prs = 90000,
+		["remote-sync"] = 600000,
+		["remote-status"] = 30000,
+		["remote-forget"] = 60000,
 	}
 	spawn({ "library" }, timeouts[payload.op] or 15000, encoded, function(data, err)
 		if payload.op == "delete" and err == "timed out" then

@@ -2,7 +2,7 @@ use anyhow::Context;
 use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Serialize first-open journal changes as well as transactional schema creation.
 /// SQLite's journal-mode transition can return BUSY without invoking its busy handler.
@@ -64,10 +64,11 @@ fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         DROP TABLE IF EXISTS sessions_fts;
         DROP TABLE IF EXISTS sessions;
         DROP TABLE IF EXISTS sources;
-        CREATE TABLE sources(source TEXT PRIMARY KEY, agent TEXT NOT NULL, version TEXT NOT NULL);
+        CREATE TABLE sources(source TEXT NOT NULL, agent TEXT NOT NULL, version TEXT NOT NULL, host TEXT NOT NULL DEFAULT '', PRIMARY KEY(host,source));
         CREATE TABLE sessions(
             rowid INTEGER PRIMARY KEY,
             uid TEXT NOT NULL UNIQUE,
+            host TEXT NOT NULL DEFAULT '',
             agent TEXT NOT NULL,
             id TEXT NOT NULL,
             source TEXT NOT NULL,
@@ -90,18 +91,18 @@ fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
             title, body,
             tokenize='unicode61 remove_diacritics 2'
         );
-        PRAGMA user_version=1;
+        PRAGMA user_version=2;
     ",
     )?;
     tx.commit()?;
     Ok(())
 }
 
-/// Check whether `uid` already exists in sessions.
-pub fn get_source_version(conn: &Connection, source: &str) -> Option<String> {
+/// Read the version of a source owned by this local home or remote host.
+pub fn get_source_version(conn: &Connection, source: &str, host: &str) -> Option<String> {
     conn.query_row(
-        "SELECT version FROM sources WHERE source = ?1",
-        params![source],
+        "SELECT version FROM sources WHERE source = ?1 AND host = ?2",
+        params![source, host],
         |r| r.get(0),
     )
     .ok()
@@ -109,6 +110,7 @@ pub fn get_source_version(conn: &Connection, source: &str) -> Option<String> {
 
 pub struct UpsertData<'a> {
     pub uid: &'a str,
+    pub host: &'a str,
     pub agent: &'a str,
     pub id: &'a str,
     pub source: &'a str,
@@ -142,19 +144,19 @@ pub fn upsert_session(conn: &Connection, d: &UpsertData<'_>) -> anyhow::Result<(
 
     conn.execute(
         "INSERT INTO sessions(uid,agent,id,source,title,cwd,project_root,worktree_root,branch,model,
-            created_ms,updated_ms,messages,last_assistant,resume)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+            created_ms,updated_ms,messages,last_assistant,resume,host)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
          ON CONFLICT(uid) DO UPDATE SET
             agent=excluded.agent, id=excluded.id, source=excluded.source,
             title=excluded.title, cwd=excluded.cwd, project_root=excluded.project_root,
             worktree_root=excluded.worktree_root, branch=excluded.branch, model=excluded.model,
             created_ms=excluded.created_ms, updated_ms=excluded.updated_ms,
             messages=excluded.messages, last_assistant=excluded.last_assistant,
-            resume=excluded.resume",
+            resume=excluded.resume, host=excluded.host",
         params![
             d.uid, d.agent, d.id, d.source, d.title, d.cwd,
             d.project_root, d.worktree_root, d.branch, d.model,
-            d.created_ms, d.updated_ms, d.messages, d.last_assistant, d.resume_json
+            d.created_ms, d.updated_ms, d.messages, d.last_assistant, d.resume_json, d.host
         ],
     )?;
 
@@ -170,20 +172,20 @@ pub fn upsert_session(conn: &Connection, d: &UpsertData<'_>) -> anyhow::Result<(
     )?;
 
     conn.execute(
-        "INSERT INTO sources(source, agent, version) VALUES(?1,?2,?3)
-         ON CONFLICT(source) DO UPDATE SET agent=excluded.agent, version=excluded.version",
-        params![d.source, d.agent, d.source_version],
+        "INSERT INTO sources(source, agent, version, host) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(host,source) DO UPDATE SET agent=excluded.agent, version=excluded.version",
+        params![d.source, d.agent, d.source_version, d.host],
     )?;
 
     Ok(())
 }
 
 /// Delete a session by source (used when parse returns None or source is gone).
-pub fn delete_by_source(conn: &Connection, source: &str) -> anyhow::Result<()> {
+pub fn delete_by_source(conn: &Connection, source: &str, host: &str) -> anyhow::Result<()> {
     let rowid: Option<i64> = conn
         .query_row(
-            "SELECT rowid FROM sessions WHERE source = ?1",
-            params![source],
+            "SELECT rowid FROM sessions WHERE source = ?1 AND host = ?2",
+            params![source, host],
             |r| r.get(0),
         )
         .ok();
@@ -200,33 +202,37 @@ pub fn upsert_source_only(
     source: &str,
     agent: &str,
     version: &str,
+    host: &str,
 ) -> anyhow::Result<()> {
     conn.execute(
-        "INSERT INTO sources(source, agent, version) VALUES(?1,?2,?3)
-         ON CONFLICT(source) DO UPDATE SET agent=excluded.agent, version=excluded.version",
-        params![source, agent, version],
+        "INSERT INTO sources(source, agent, version, host) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(host,source) DO UPDATE SET agent=excluded.agent, version=excluded.version",
+        params![source, agent, version, host],
     )?;
     Ok(())
 }
 
-/// Remove all sources (and their sessions) for `agent` whose source is not in `live`.
-pub fn remove_stale(conn: &Connection, agent: &str, live: &[String]) -> anyhow::Result<usize> {
-    // Get all sources for this agent.
-    let mut stmt = conn.prepare("SELECT source FROM sources WHERE agent = ?1")?;
+/// Remove stale sources and their sessions for one agent on one host.
+pub fn remove_stale(conn: &Connection, agent: &str, host: &str, live: &[String]) -> anyhow::Result<usize> {
+    let tx = conn.unchecked_transaction()?;
+    // Each mirror owns its own source set; local indexing cannot evict remote rows.
+    let mut stmt = tx.prepare("SELECT source FROM sources WHERE agent = ?1 AND host = ?2")?;
     let all_sources: Vec<String> = stmt
-        .query_map(params![agent], |r| r.get(0))?
+        .query_map(params![agent, host], |r| r.get(0))?
         .flatten()
         .collect();
 
+    drop(stmt);
     let live_set: std::collections::HashSet<&str> = live.iter().map(String::as_str).collect();
     let mut removed = 0usize;
     for src in &all_sources {
         if !live_set.contains(src.as_str()) {
-            delete_by_source(conn, src)?;
-            conn.execute("DELETE FROM sources WHERE source = ?1", params![src])?;
+            delete_by_source(&tx, src, host)?;
+            tx.execute("DELETE FROM sources WHERE source = ?1 AND host = ?2", params![src, host])?;
             removed += 1;
         }
     }
+    tx.commit()?;
     Ok(removed)
 }
 
@@ -247,7 +253,7 @@ mod tests {
         // The first opener finishes initialization and indexes a chat before the
         // stale opener enters migrate(). Its source and search rows must survive.
         let first = open(&path).unwrap();
-        upsert_source_only(&first, "chat.jsonl", "omp", "v1").unwrap();
+        upsert_source_only(&first, "chat.jsonl", "omp", "v1", "").unwrap();
         first
             .execute(
                 "INSERT INTO sessions_fts(title, body) VALUES('First chat', 'migration sentinel')",
@@ -257,7 +263,7 @@ mod tests {
         migrate(&mut waiting).unwrap();
 
         assert_eq!(
-            get_source_version(&waiting, "chat.jsonl").as_deref(),
+            get_source_version(&waiting, "chat.jsonl", "").as_deref(),
             Some("v1")
         );
         let title: String = waiting

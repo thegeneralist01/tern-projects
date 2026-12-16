@@ -11,6 +11,7 @@ local c = require("../lib/ui")
 local updates = require("../lib/updates")
 local chat_launch = require("../lib/chat-launch")
 local workspaces = require("../lib/workspaces")
+local sv = require("../lib/sidebar-view")
 
 local PAGE = 150 -- rendered list rows; Tern virtualizes (and unwires row actions) past 200
 local SEARCH_PAGE = 50
@@ -38,7 +39,11 @@ local function live(s: any): boolean
 	return false
 end
 local function toast(s: any, level: any, text: string, sub: string?) s.cx:toast(level, text, sub) end
-local function project_key(s: any, p: any): string return if s.view == "mine" then "project:" .. tostring(p.id) else "discovered:" .. tostring(p.root) end
+local function project_key(s: any, p: any): string
+	if s.view == "mine" then return "project:" .. tostring(p.id) end
+	local host = if type(p.host) == "string" and p.host ~= "" then p.host .. ":" else ""
+	return "discovered:" .. host .. tostring(p.root)
+end
 local function project_name(p: any): string return p.name or p.label or fmt.basename(p.root or "") end
 local function navigable(row: any): boolean return row.kind ~= "header" and row.kind ~= "note" and row.kind ~= "card" end
 local function scope_label(s: any): string
@@ -72,6 +77,18 @@ local function stored_filter(): string?
 	return nil
 end
 local function remember_filter(filter: string) pcall(tern.kv.set, RECENTS_KEY, filter) end
+local COLLAPSED_KEY = "collapsed-sections:v1"
+local function stored_collapsed(): {[string]: boolean}
+	local ok, value = pcall(tern.kv.get, COLLAPSED_KEY)
+	local out: {[string]: boolean} = {}
+	if ok and type(value) == "table" then
+		for k, v in value do if type(k) == "string" and v == true then out[k] = true end end
+	end
+	return out
+end
+local function remember_collapsed(collapsed: {[string]: boolean})
+	pcall(tern.kv.set, COLLAPSED_KEY, collapsed)
+end
 local function reveal_recents(s: any)
 	local idx = table.find(s.order, "h:recent")
 	if idx then s.page = math.floor((idx - 1) / PAGE) end
@@ -90,11 +107,21 @@ local function rebuild(s: any)
 		for _, b in ref.buttons or {} do add(b.row, "cardbtn", b, k) end
 	end
 	if s.mode == "projects" then
-		if #s.pinned > 0 then
-			add("h:pinned", "header", {label = "Pinned"})
-			for _, chat in s.pinned do add("pin:" .. chat.uid, "session", chat) end
+		local collapsed = s.collapsed or {}
+		local open = s.live or {}
+		add("h:live", "header", {label = "Open chats", value = tostring(#open), collapsed = collapsed["h:live"] == true})
+		if not collapsed["h:live"] then
+			if #open == 0 then add("live:none", "note", {label = "No open chats in this window"})
+			else for _, row in open do add("live:" .. tostring(row.pane), "live", row) end end
 		end
-		add("h:projects", "header", {label = if s.view == "mine" then "Projects" else "Folders"})
+		if #s.pinned > 0 then
+			add("h:pinned", "header", {label = "Pinned", value = tostring(#s.pinned), collapsed = collapsed["h:pinned"] == true})
+			if not collapsed["h:pinned"] then
+				for _, chat in s.pinned do add("pin:" .. chat.uid, "session", chat) end
+			end
+		end
+		add("h:projects", "header", {label = if s.view == "mine" then "Projects" else "Folders", collapsed = collapsed["h:projects"] == true})
+		if not collapsed["h:projects"] then
 		if s.loaded and #s.projects == 0 then
 			if s.view == "mine" then
 				card("card:first", {icon = "folder-plus", title = "No projects yet", body = "Group chats from one or more folders, like an app and its API, into a project.", buttons = {
@@ -116,16 +143,42 @@ local function rebuild(s: any)
 				if #chats > shown then add(key .. ":more", "more", {count = math.min(#chats, 25) - shown}, key) end
 				if s.more[key] and shown > 5 then add(key .. ":fewer", "fewer", p, key) end
 				if (p.count or 0) > shown and (s.more[key] or #chats <= shown) then add(key .. ":older", "older", p, key) end
+				-- Open pull requests for this project's repository (local projects only).
+				local folders = p.folders or {}
+				local repo = if s.view == "mine" then nil else s.prs[p.root or ""]
+				if s.view == "mine" then
+					for _, folder in p.folders or {} do
+						if s.prs[folder] then repo = s.prs[folder]; break end
+					end
+				end
+				local cur = nil
+				if s.view == "mine" then cur = sv.repo_current_pr(s.prs, p.folders) elseif repo then cur = repo.current end
+				if cur then
+					local first_root = if s.view == "mine" then folders[1] else p.root
+					add(key .. ":pr", "pr", {pr = cur, root = first_root}, key)
+				end
+				local open_prs = if repo and type(repo.open) == "table" then repo.open else {}
+				local limit = if s.pr_show[key] then #open_prs else math.min(3, #open_prs)
+				for i = 1, limit do
+					local pr = open_prs[i]
+					if pr and (not cur or pr.number ~= cur.number) then
+						add(key .. ":pr:" .. tostring(pr.number), "pr", {pr = pr, root = p.root or folders[1]}, key)
+					end
+				end
+				if #open_prs > limit then add(key .. ":prmore", "prmore", {count = #open_prs - limit}, key) end
 			end
 		end
-		add("h:recent", "header", {label = "Recents", filter = s.recent_filter})
-		local key = recent_key(s)
-		if s.recent_scope ~= key then
-			add("recent:wait", "note", {label = if s.recent_error == key then "Couldn't load chats" else "Loading chats…"})
-		elseif s.loaded and #s.recent == 0 then
-			add("recent:none", "note", {label = if s.recent_filter == "folder" then "No chats in this folder yet" else "No chats yet"})
 		end
-		for _, chat in s.recent do add("recent:" .. chat.uid, "session", chat) end
+		add("h:recent", "header", {label = "Recents", filter = s.recent_filter, collapsed = collapsed["h:recent"] == true})
+		if not collapsed["h:recent"] then
+			local key = recent_key(s)
+			if s.recent_scope ~= key then
+				add("recent:wait", "note", {label = if s.recent_error == key then "Couldn't load chats" else "Loading chats…"})
+			elseif s.loaded and #s.recent == 0 then
+				add("recent:none", "note", {label = if s.recent_filter == "folder" then "No chats in this folder yet" else "No chats yet"})
+			end
+			for _, chat in s.recent do add("recent:" .. chat.uid, "session", chat) end
+		end
 	elseif s.mode == "search" then
 		for _, chat in s.results do add("search:" .. chat.uid, "session", chat) end
 		if s.loaded and #s.results == 0 then
@@ -155,6 +208,7 @@ local reload: (any) -> ()
 local action: (any, string, string?) -> ()
 local end_launch_wait: (any) -> ()
 local follow_preview: (any) -> ()
+local fetch_prs: (any, boolean?) -> ()
 
 -- Launch waiting: New chat reports a stage and a deadline instead of going quiet ------
 local LAUNCH_TIMEOUT = {["launch-plan"] = 15000, harnesses = 65000}
@@ -301,6 +355,7 @@ reload = function(s: any)
 				end
 			end
 			rebuild(s)
+			if s.mode == "projects" then fetch_prs(s, false) end
 			if s.search_edge and s.mode == "search" then
 				s.sel = s.order[if s.search_edge == "last" then #s.order else 1]
 				s.search_edge = nil
@@ -349,12 +404,276 @@ reload = function(s: any)
 		end
 	end
 end
+-- Live agents, pull requests and remote hosts -------------------------------------------
+
+local REMOTE_HOSTS_KEY = "remote-hosts:v1"
+
+local function configured_remote_hosts(): {string}
+	local ok, value = pcall(tern.kv.get, REMOTE_HOSTS_KEY)
+	if not ok or type(value) ~= "table" then return {} end
+	local out: {string} = {}
+	for _, h in value do
+		if type(h) == "string" and h ~= "" and not table.find(out, h) then table.insert(out, h) end
+	end
+	return out
+end
+local function save_remote_hosts(hosts: {string})
+	pcall(tern.kv.set, REMOTE_HOSTS_KEY, hosts)
+end
+
+-- Remote project folders are stored as `ssh://<host><absolute remote path>`.
+local function is_remote_folder(f: any): boolean
+	return type(f) == "string" and string.sub(f, 1, 6) == "ssh://"
+end
+local function split_remote_folder(f: string): (string?, string?)
+	if not is_remote_folder(f) then return nil, nil end
+	local host, path = string.match(string.sub(f, 7), "^([^/]+)(/.*)$")
+	return host, path
+end
+local function remote_folder_label(f: string): string
+	local host, path = split_remote_folder(f)
+	if not host then return f end
+	return host .. " · " .. tostring(path)
+end
+-- Same rules as the backend: no whitespace, control characters, '/', or leading '-'.
+local function valid_remote_host(h: any): boolean
+	if type(h) ~= "string" or h == "" or string.sub(h, 1, 1) == "-" or h == "." or h == ".." then return false end
+	if string.find(h, "[%s/%c]") then return false end
+	return true
+end
+local function valid_remote_path(path: any): boolean
+	if type(path) ~= "string" or string.sub(path, 1, 1) ~= "/" then return false end
+	if string.find(path, "[%c]") then return false end
+	return true
+end
+local function trim_text(text: any): string
+	local out = string.gsub(tostring(text or ""), "^%s+", "")
+	return string.gsub(out, "%s+$", "")
+end
+local function sync_typed_item(p: any, host: string, detail: string)
+	for i = #p.items, 1, -1 do if p.items[i].typed then table.remove(p.items, i) end end
+	host = trim_text(host)
+	if host == "" or not valid_remote_host(host) then picker.settle(p); return end
+	for _, it in p.items do if it.id == host then picker.settle(p); return end end
+	table.insert(p.items, {id = host, label = host, detail = detail, icon = "server", typed = true})
+	picker.settle(p)
+end
+local function sync_remote_path_item(p: any, text: string)
+	for i = #p.items, 1, -1 do if p.items[i].typed then table.remove(p.items, i) end end
+	local path = trim_text(text)
+	if not valid_remote_path(path) then picker.settle(p); return end
+	for _, it in p.items do if it.data and it.data.path == path then picker.settle(p); return end end
+	table.insert(p.items, {id = "typed:" .. path, label = path, detail = "Remote folder on " .. tostring(p.data and p.data.host or ""), icon = "server", typed = true, data = {path = path}})
+	picker.settle(p)
+end
+
+-- Tailscale peers from `tailscale status --json` as SSH destinations.
+local function parse_tailscale_hosts(raw: string): {any}
+	local ok, data = pcall(tern.json.decode, raw)
+	if not ok or type(data) ~= "table" or type(data.Peer) ~= "table" then return {} end
+	local out = {}
+	for _, peer in pairs(data.Peer) do
+		if type(peer) == "table" then
+			local host = peer.DNSName
+			if type(host) == "string" then host = string.gsub(host, "%.$", "") end
+			if type(host) ~= "string" or host == "" then host = peer.HostName end
+			if type(host) == "string" and host ~= "" and valid_remote_host(host) then
+				local ip = type(peer.TailscaleIPs) == "table" and peer.TailscaleIPs[1] or nil
+				local detail = "Tailscale"
+				if peer.Online == true then detail ..= " · online" elseif peer.Online == false then detail ..= " · offline" end
+				if type(ip) == "string" and ip ~= "" then detail ..= " · " .. ip end
+				table.insert(out, {id = host, label = if type(peer.HostName) == "string" and peer.HostName ~= "" then peer.HostName else host, detail = detail, icon = "server"})
+			end
+		end
+	end
+	table.sort(out, function(a, b) return string.lower(a.label) < string.lower(b.label) end)
+	return out
+end
+local function tailscale_hosts(cb: (any) -> ())
+	local candidates = {"tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "/usr/bin/tailscale"}
+	for dir in string.gmatch(tern.getenv("PATH") or "", "[^:]+") do
+		local p = string.gsub(dir, "/$", "") .. "/tailscale"
+		if not table.find(candidates, p) then table.insert(candidates, p) end
+	end
+	local function try(i: number)
+		if i > #candidates then cb(nil); return end
+		local bin = candidates[i]
+		if string.find(bin, "/", 1, true) then
+			local ok, exists = pcall(tern.fs.exists, bin)
+			if not ok or not exists then try(i + 1); return end
+		end
+		local ran = false
+		local started, err = pcall(tern.process.run, {bin, "status", "--json"}, {timeout_ms = 5000}, function(result)
+			ran = true
+			if result.status == 0 and type(result.stdout) == "string" and result.stdout ~= "" then cb(result.stdout)
+			else try(i + 1) end
+		end)
+		if not started and not ran then try(i + 1) end
+	end
+	try(1)
+end
+local function has_active_live(s: any): boolean
+	for _, row in s.live or {} do
+		if sv.live_active(row) then return true end
+	end
+	return false
+end
+local function pr_roots(s: any): {string}
+	local seen: {[string]: boolean}, out: {string} = {}, {}
+	local function add(root: any)
+		if type(root) == "string" and root ~= "" and not seen[root] then seen[root] = true; table.insert(out, root) end
+	end
+	local limit = if s.view == "mine" then 24 else 8
+	for _, p in s.projects or {} do
+		if #out >= limit then break end
+		if s.view == "mine" then
+			for _, folder in p.folders or {} do if not is_remote_folder(folder) then add(folder) end end
+		elseif type(p.host) ~= "string" or p.host == "" then
+			add(p.root)
+		end
+	end
+	if #out < limit then add(s.ctx_cwd) end
+	return out
+end
+fetch_prs = function(s: any, force: boolean?)
+	local roots = pr_roots(s)
+	if #roots == 0 then return end
+	if s.prs_loading and not force then return end
+	s.prs_token = (s.prs_token or 0) + 1
+	local token = s.prs_token
+	s.prs_loading = true
+	cli.request({op = "prs", roots = roots, refresh = force == true}, function(data, err)
+		if s.prs_token == token then s.prs_loading = false end
+		if not live(s) or s.prs_token ~= token then return end
+		if err or type(data) ~= "table" then
+			s.prs_error = err or "Could not load pull requests"
+			s.cx:render()
+			return
+		end
+		local map = {}
+		for _, repo in data.repos or {} do
+			if type(repo.root) == "string" then map[repo.root] = repo end
+		end
+		s.prs = map; s.prs_gh = data.gh; s.prs_message = data.message; s.prs_at = os.time(); s.prs_error = nil
+		if s.mode == "projects" then rebuild(s) end
+		s.cx:render()
+	end)
+end
+local function fetch_remote_status(s: any)
+	cli.request({op = "remote-status"}, function(data, err)
+		if not live(s) then return end
+		if err or type(data) ~= "table" then
+			s.remote_status = {hosts = {}, error = err or "Remote hosts unavailable"}
+		else
+			s.remote_status = data
+		end
+		s.cx:render()
+	end)
+end
+-- Sync the configured hosts (or just `only`), reindex mirrors when anything changed.
+local function sync_remotes(s: any, only: string?)
+	if s.remote_syncing then return end
+	local hosts = if only then {only} else configured_remote_hosts()
+	if #hosts == 0 then return end
+	s.remote_syncing = true
+	local pending, any_ok = #hosts, false
+	local errors: {string} = {}
+	local function finish()
+		s.remote_syncing = false
+		if not live(s) then return end
+		local function done()
+			if not live(s) then return end
+			reload(s)
+			fetch_remote_status(s)
+		end
+		if any_ok then
+			cli.run({"index"}, cli.TIMEOUT_INDEX, function(_, err)
+				if not live(s) then return end
+				s.remote_error = if err then fmt.error(err) else nil
+				done()
+			end)
+		else
+			s.remote_error = if #errors > 0 then table.concat(errors, "; ") else nil
+			done()
+		end
+	end
+	for _, host in hosts do
+		cli.request({op = "remote-sync", host = host}, function(_, err)
+			if err then
+				if #errors < 3 then table.insert(errors, fmt.error(err)) end
+			else
+				any_ok = true
+			end
+			pending -= 1
+			if pending == 0 then finish() end
+		end, function() return live(s) end)
+	end
+end
+-- Glob match for Include patterns: * matches any run, ? one character.
+local function glob_match(name: string, pattern: string): boolean
+	local esc = string.gsub(pattern, "([%^%$%(%)%%%.%[%]%+%-])", "%%%1")
+	esc = string.gsub(esc, "%*", ".*")
+	esc = string.gsub(esc, "%?", ".")
+	return string.match(name, "^" .. esc .. "$") ~= nil
+end
+local function ssh_config_hosts(): {string}
+	local out: {string} = {}
+	local seen: {[string]: boolean} = {}
+	local home = tern.getenv("HOME") or ""
+	if home == "" then return out end
+	local function visit(path: string, depth: number)
+		if depth > 4 or seen[path] then return end
+		seen[path] = true
+		local ok, text = pcall(tern.fs.read, path)
+		if not ok or type(text) ~= "string" then return end
+		local dir = string.match(path, "^(.*)[/\\][^/\\]*$") or home
+		for line in string.gmatch(text, "[^\r\n]+") do
+			local inc = string.match(line, "^%s*[Ii]nclude%s+(.+)$")
+			if inc then
+				for pattern in string.gmatch(inc, "%S+") do
+					local p = string.gsub(pattern, "^~", home)
+					if p:sub(1, 1) ~= "/" then p = dir .. "/" .. p end
+					local d, pat = string.match(p, "^(.*)[/\\]([^/\\]*)$")
+					if d and pat and string.find(pat, "[%*%?]") then
+						local listed, names = pcall(tern.fs.list, d)
+						if listed and type(names) == "table" then
+							for _, name in names do
+								if glob_match(name, pat) then visit(d .. "/" .. name, depth + 1) end
+							end
+						end
+					else
+						visit(p, depth + 1)
+					end
+				end
+			end
+			local host = string.match(line, "^%s*[Hh]ost%s+(.+)$")
+			if host then
+				for token in string.gmatch(host, "%S+") do
+					if not string.find(token, "[%*%?!]") and token:sub(1, 1) ~= "#" and not table.find(out, token) then
+						table.insert(out, token)
+					end
+				end
+			end
+		end
+	end
+	visit(home .. "/.ssh/config", 0)
+	return out
+end
+local open_remote_picker: (any, (() -> ())?) -> ()
+local open_remote_folder_host_picker: (any, boolean?, string?) -> ()
+local open_remote_folder_path_picker: (any, string, boolean?, string?) -> ()
+local open_new_chat_picker: (any, boolean, string?) -> ()
 local function refresh(s: any, automatic: boolean?)
 	-- The window answers with the followed shell's folder (see lib/follow-cwd).
 	s.cx:open("tern-projects://follow?")
 	if not automatic then workspaces.detect(s) end
 	reload(s)
 	if s.mode == "workspaces" then return end
+	if not automatic then
+		fetch_prs(s, true)
+		sync_remotes(s)
+		if s.mode == "settings" then fetch_remote_status(s) end
+	end
 	if s.indexing or not live(s) then return end
 	s.indexing = true
 	cli.run({"index"}, cli.TIMEOUT_INDEX, function(_, err)
@@ -433,7 +752,16 @@ end
 local function resume(s: any, chat: any)
 	local r = chat.resume
 	if not r then return end
-	if r.kind == "spawn" then
+	if r.kind == "remote" then
+		-- Resume on the remote machine through the local shell: the ssh wrapper
+		-- cds on the remote host and runs its own resume command.
+		if type(r.ssh) == "string" and r.ssh ~= "" then
+			local home = tern.getenv("HOME") or ""
+			open_chat(s, home, r.ssh, false)
+		else
+			toast(s, "error", "Couldn't resume remote chat", "The host or resume command is missing.")
+		end
+	elseif r.kind == "spawn" then
 		(tern :: any).process.run(r.argv or {}, {timeout_ms = 10000}, function(result: any)
 			if not live(s) then return end
 			if result.status ~= 0 then toast(s, "error", "Couldn't resume chat", if result.stderr ~= "" then result.stderr else result.stdout) end
@@ -441,6 +769,34 @@ local function resume(s: any, chat: any)
 	elseif r.command and r.command ~= "" then
 		open_chat(s, chat.cwd or "", r.command, true)
 	end
+end
+-- A live agent pane already showing this chat (same folder and title).
+local function live_pane_for(s: any, chat: any): number?
+	if type(chat.host) == "string" and chat.host ~= "" then return nil end
+	local function norm(t: any): string
+		if type(t) ~= "string" then return "" end
+		return (string.gsub(string.lower(t), "%s+", " "):gsub("^ ", ""):gsub(" $", ""))
+	end
+	local title = norm(chat.title)
+	if title == "" then return nil end
+	for _, row in s.live or {} do
+		if row.cwd == chat.cwd and norm(row.title) == title then return row.pane end
+	end
+	return nil
+end
+-- Single click / Enter on a chat: focus its live pane, or resume it.
+local function open_chat_row(s: any, chat: any)
+	if not chat then return end
+	local now = os.time()
+	local last = s.last_resume
+	if last and last.uid == chat.uid and now - last.at < 1 then return end
+	s.last_resume = {uid = chat.uid, at = now}
+	local pane = live_pane_for(s, chat)
+	if pane ~= nil then
+		s.cx:open("tern-projects://focus?pane=" .. tostring(pane))
+		return
+	end
+	resume(s, chat)
 end
 local function copy(s: any, text: string, what: string)
 	if text == "" then return end
@@ -669,9 +1025,19 @@ local function editor_intent(s: any, intent: string?, value: string?)
 	if not d or not intent then return end
 	if intent == "focus" then focus_editor_field(s); return end
 	if intent == "cancel" then s.editor = nil; s.tokens.prefill = (s.tokens.prefill or 0) + 1; s.cx:frame({{"focus", NULL}}); return end
+	if intent == "browse-remote" then
+		open_remote_folder_host_picker(s)
+		return
+	end
 	if intent == "browse" then
-		-- Start beside the primary folder: related folders usually share its parent.
-		local start = if d.folders[1] then (string.match(d.folders[1], "^(.+)/[^/]+/?$") or d.folders[1]) else nil
+		-- Start beside the primary local folder: related folders usually share its parent.
+		local start = nil
+		for _, folder in d.folders do
+			if not is_remote_folder(folder) then
+				start = string.match(folder, "^(.+)/[^/]+/?$") or folder
+				break
+			end
+		end
 		editor.open_browser(d, start)
 		s.cx:frame({{"focus", NULL}})
 		browse(s, start)
@@ -718,6 +1084,190 @@ local function open_picker(s: any, spec: any)
 	cancel_flow(s)
 	s.picker = picker.new(spec)
 	s.cx:frame({{"focus", NULL}})
+end
+open_remote_picker = function(s: any, on_added: (() -> ())?)
+	local configured = configured_remote_hosts()
+	local known: {[string]: boolean} = {}
+	local items = {}
+	for _, host in ssh_config_hosts() do
+		if not table.find(configured, host) and not known[host] then
+			known[host] = true
+			table.insert(items, {id = host, label = host, icon = "server", detail = "SSH host from ~/.ssh/config"})
+		end
+	end
+	local p = picker.new({
+		kind = "remote-add", title = "Add remote host", noun = "hosts", search = true,
+		placeholder = "Filter hosts, or type user@host, IP or host:port",
+		subtitle = "Mirrors this host's chat history locally and resumes chats over SSH. Pick a suggestion or type any SSH destination.",
+		state = "ready",
+		items = items,
+		actions = {{id = "close", label = "Cancel", keys = {"esc"}}, {id = "choose", label = "Add host", keys = {"enter"}, primary = true}},
+		data = {on_added = on_added},
+	})
+	open_picker(s, p)
+	local function add_item(item: any)
+		if type(item) ~= "table" or type(item.id) ~= "string" then return end
+		if table.find(configured, item.id) or known[item.id] or not valid_remote_host(item.id) then return end
+		known[item.id] = true
+		table.insert(p.items, item)
+	end
+	local function changed()
+		if p.query and p.query.text ~= "" then sync_typed_item(p, p.query.text, "Use this SSH host or IP") end
+		picker.settle(p)
+		if live(s) then s.cx:render() end
+	end
+	-- Tern's own saved remote hosts are good suggestions too.
+	local ok, started = pcall(function()
+		tern.process.run({updates.tern_executable(), "remote", "hosts"}, {timeout_ms = 5000}, function(result)
+			if not live(s) or s.picker ~= p or result.status ~= 0 then return end
+			for line in string.gmatch(result.stdout or "", "[^\r\n]+") do
+				local host = string.match(line, "^%s*(%S+)%s*$")
+				if host and not string.find(host, "[%*%?]") then add_item({id = host, label = host, icon = "server", detail = "Tern remote host"}) end
+			end
+			changed()
+		end)
+	end)
+	if not ok or not started then end
+	-- Tailscale peers: MagicDNS name + online state + IP.
+	tailscale_hosts(function(raw: any)
+		if not live(s) or s.picker ~= p then return end
+		if type(raw) == "string" then
+			for _, item in parse_tailscale_hosts(raw) do add_item(item) end
+		end
+		changed()
+	end)
+end
+local function remote_status_detail(st: any): string
+	if st and type(st.error) == "string" and st.error ~= "" then return fmt.error(st.error) end
+	if st and type(st.synced_ms) == "number" then
+		local detail = "Synced " .. fmt.ago(st.synced_ms) .. " · " .. fmt.plural(st.sessions or 0, "chat")
+		if type(st.remote_home) == "string" and st.remote_home ~= "" then detail ..= " · " .. st.remote_home end
+		return detail
+	end
+	return "Not synced yet"
+end
+local function remote_status_map(s: any): {[string]: any}
+	local out: {[string]: any} = {}
+	if type(s.remote_status) == "table" then
+		for _, h in s.remote_status.hosts or {} do if type(h.host) == "string" then out[h.host] = h end end
+	end
+	return out
+end
+local function open_local_new_chat(s: any, choose: boolean)
+	cancel_flow(s)
+	s.editor = editor.new({name = "", folders = {}})
+	s.editor.launch_only = true; s.editor.choose_harness = choose
+	editor.open_browser(s.editor, nil)
+	s.editor.browser.picker.title = "New chat"
+	s.editor.browser.picker.subtitle = "Choose a starting folder"
+	browse(s, nil)
+end
+open_new_chat_picker = function(s: any, choose: boolean, suggested: string?)
+	local hosts = configured_remote_hosts()
+	if s.mode ~= "settings" then fetch_remote_status(s) end
+	local status_by_host = remote_status_map(s)
+	local items: {any} = {}
+	if type(suggested) == "string" and suggested ~= "" then
+		table.insert(items, {id = "suggested", label = "This folder", detail = fmt.path(suggested), title = suggested, icon = "folder", group = "Local", data = {cwd = suggested}})
+	end
+	table.insert(items, {
+		id = "local", label = if type(suggested) == "string" and suggested ~= "" then "Choose another folder…" else "Choose a folder…",
+		detail = "Browse folders on this computer", icon = "folder", group = "Local",
+	})
+	for _, host in hosts do
+		table.insert(items, {id = "host:" .. host, label = host, detail = remote_status_detail(status_by_host[host]), icon = "server", group = "Remote hosts"})
+	end
+	table.insert(items, {
+		id = "add-host", label = "Add remote host…",
+		detail = if #hosts == 0 then "Connect a server over SSH: Tailscale, ~/.ssh/config, or an IP / user@host" else "Connect another server over SSH",
+		icon = "plus", group = "Remote hosts",
+	})
+	s.picker = picker.new({
+		kind = "new-chat", title = "New chat", subtitle = "Choose where this chat runs",
+		icon = "pen", noun = "places", search = true, placeholder = "Filter places",
+		state = "ready", items = items,
+		actions = {{id = "close", label = "Cancel", keys = {"esc"}}, {id = "choose", label = if choose then "Choose harness" else "Start chat", keys = {"enter"}, primary = true}},
+		data = {choose = choose, suggested = suggested},
+	})
+	s.cx:frame({{"focus", NULL}})
+end
+local function open_open_chats_picker(s: any, chats: {any})
+	local items = {}
+	for _, c in chats or {} do
+		if type(c) == "table" and type(c.pane) == "number" then
+			local state = c.state or "idle"
+			local icon = if state == "working" then "activity" elseif state == "waiting_input" then "clock" elseif state == "failed" then "x-circle" elseif state == "done" then "check" elseif state == "exited" then "x" else "terminal"
+			local parts = {}
+			if type(c.cwd) == "string" and c.cwd ~= "" then table.insert(parts, fmt.path(c.cwd)) end
+			local state_text = if state == "working" then "Working" elseif state == "waiting_input" then "Needs you" elseif state == "done" then "Done" elseif state == "failed" then "Failed" elseif state == "exited" then "Exited" else nil
+			if state_text then table.insert(parts, state_text) end
+			local title = if type(c.title) == "string" and c.title ~= "" then c.title else fmt.basename(c.cwd or "")
+			table.insert(items, {id = tostring(c.pane), label = if title ~= "" then title else "Chat " .. tostring(c.pane), detail = table.concat(parts, " · "), icon = icon, data = c})
+		end
+	end
+	s.picker = picker.new({
+		kind = "open-chats", title = "Open chats", subtitle = "Switch to a chat running in a Tern tab",
+		icon = "activity", noun = "open chats", search = true, placeholder = "Filter open chats",
+		state = "ready", items = items, empty = "No open chats in this window.",
+		actions = {{id = "close", label = "Cancel", keys = {"esc"}}, {id = "choose", label = "Focus chat", keys = {"enter"}, primary = true}},
+	})
+	s.cx:frame({{"focus", NULL}})
+end
+open_remote_folder_host_picker = function(s: any, launch_choose: boolean?, suggested: string?)
+	if not s.editor and launch_choose == nil then return end
+	local hosts = configured_remote_hosts()
+	if s.mode ~= "settings" then fetch_remote_status(s) end
+	local status_by_host = remote_status_map(s)
+	local items = {}
+	for _, host in hosts do
+		table.insert(items, {id = host, label = host, detail = remote_status_detail(status_by_host[host]), icon = "server"})
+	end
+	table.insert(items, {
+		id = "add-host", label = "Add remote host…",
+		detail = if #hosts == 0 then "Connect a server over SSH: Tailscale, ~/.ssh/config, or an IP / user@host" else "Connect another server over SSH",
+		icon = "plus",
+	})
+	s.picker = picker.new({
+		kind = "remote-folder-host",
+		title = if launch_choose ~= nil then "New chat on a host" else "Add remote folder",
+		subtitle = if launch_choose ~= nil then "Choose the host this chat runs on." else "Choose the host this project's remote chats run on.",
+		icon = "server", noun = "hosts", search = true, placeholder = "Filter hosts",
+		state = "ready", items = items,
+		empty = "No remote hosts yet. Choose Add remote host… above, or add one in Settings → Remote hosts.",
+		actions = {{id = "close", label = "Back", keys = {"esc"}}, {id = "choose", label = "Choose host", keys = {"enter"}, primary = true}},
+		data = {launch = launch_choose, suggested = suggested},
+	})
+	s.cx:frame({{"focus", NULL}})
+end
+open_remote_folder_path_picker = function(s, host, launch_choose: boolean?, suggested: string?)
+	local launch = launch_choose ~= nil
+	if not s.editor and not launch then return end
+	local p = picker.new({
+		kind = "remote-folder-path",
+		title = if launch then "New chat on " .. host else "Add remote folder on " .. host,
+		subtitle = "Pick a folder seen in this host's chats, or type an absolute path.",
+		icon = "server", noun = "folders", search = true, placeholder = "Type a remote path, like /home/you/app",
+		state = "loading", items = {}, empty = "No folders seen on this host yet. Type an absolute path above.",
+		actions = {{id = "close", label = "Back", keys = {"esc"}}, {id = "choose", label = if launch then "Start chat" else "Add folder", keys = {"enter"}, primary = true}},
+		data = {host = host, launch = launch_choose, suggested = suggested},
+	})
+	s.picker = p
+	s.cx:frame({{"focus", NULL}})
+	cli.request({op = "remote-folders", host = host}, function(data, err)
+		if s.picker ~= p then return end
+		p.state = if err then "error" else "ready"
+		p.message = if err then fmt.error(err) else nil
+		local items = {}
+		for _, f in (data and data.folders) or {} do
+			if type(f.path) == "string" and valid_remote_path(f.path) then
+				table.insert(items, {id = "path:" .. f.path, label = f.path, detail = fmt.plural(f.chats or 0, "chat"), icon = "folder", data = {path = f.path}})
+			end
+		end
+		p.items = items
+		if p.query and p.query.text ~= "" then sync_remote_path_item(p, p.query.text) end
+		picker.settle(p)
+		if live(s) then s.cx:render() end
+	end)
 end
 local function project_items(projects: any, current: string?): {any}
 	local names: {[string]: number} = {}
@@ -799,19 +1349,21 @@ harness_picker = function(s: any, purpose: string)
 		local installed = false
 		if is_default then table.insert(items, {id = "ask", label = "Ask every time", detail = "Choose a harness for each new chat", icon = "help"}) end
 		local folders = s.launch_target and s.launch_target.folders or 1
+		local remote = if not is_default and s.launch_target then s.launch_target.host else nil
 		for _, h in data.harnesses or {} do
-			if h.installed then installed = true end
+			local available = if remote then true else h.installed
+			if available then installed = true end
 			local badges = {}
 			if h.id == default then table.insert(badges, {text = "Default", tone = "accent"}) end
-			local capability = if h.multi_root then fmt.plural(folders, "folder") else "Primary folder only"
+			local capability = if remote then "On " .. tostring(remote) .. " over SSH" elseif h.multi_root then fmt.plural(folders, "folder") else "Primary folder only"
 			local reason = if type(h.reason) == "string" and h.reason ~= "" then h.reason else "Not installed"
 			local lower_reason = string.lower(reason)
 			local short_reason = if string.find(lower_reason, "not found", 1, true) then "Not installed" elseif h.id == "cursor" then "Not Cursor Agent" elseif string.find(lower_reason, "updat", 1, true) then "Update required" else "Unavailable"
 			table.insert(items, {
 				id = h.id, label = h.label, icon = fmt.agent_icon(h.id), tone = fmt.agent_tone(h.id, s.settings.icon_style),
-				detail = if h.installed then (if is_default then nil else capability) else short_reason,
-				disabled = if h.installed then nil else reason,
-				title = if h.installed then h.path else reason,
+				detail = if available then (if is_default then nil else capability) else short_reason,
+				disabled = if available then nil else reason,
+				title = if available then (if remote then h.label .. " on " .. tostring(remote) else h.path) else reason,
 				badges = badges,
 			})
 		end
@@ -903,7 +1455,12 @@ launch_plan = function(s: any, harness: string, from_default: boolean)
 	s.launch_harness = harness
 	begin_launch_wait(s, "launch-plan")
 	if s.picker then s.picker.state = "loading"; s.picker.message = "Preparing launch…" end
-	local payload = {op = "launch-plan", harness = harness, project_id = target.project_id, cwd = target.cwd}
+	local payload
+	if target.host and target.path then
+		payload = {op = "remote-launch", harness = harness, host = target.host, path = target.path}
+	else
+		payload = {op = "launch-plan", harness = harness, project_id = target.project_id, cwd = target.cwd, primary = target.primary}
+	end
 	request(s, payload, function(plan)
 		end_launch_wait(s)
 		if #(plan.warnings or {}) == 0 then launch_route(s, plan); return end
@@ -963,15 +1520,65 @@ launch_plan = function(s: any, harness: string, from_default: boolean)
 		else s.error = err; s.error_reload = false; toast(s, "error", "Couldn't prepare new chat", message) end
 	end)
 end
+-- Hybrid projects: a project can hold local folders and remote folders (ssh://host/path).
+local function project_local_folders(p: any): {string}
+	local out = {}
+	for _, f in p.folders or {} do if not is_remote_folder(f) then table.insert(out, f) end end
+	return out
+end
+local function project_launch_targets(p: any): {any}
+	local out = {}
+	local locals = project_local_folders(p)
+	if #locals > 0 then
+		table.insert(out, {id = "local", label = "This machine", detail = locals[1], icon = "terminal", local_folder = locals[1]})
+	end
+	local seen: {[string]: boolean} = {}
+	for _, f in p.folders or {} do
+		local host, path = split_remote_folder(f)
+		if host and path then
+			local key = host .. "|" .. path
+			if not seen[key] then
+				seen[key] = true
+				table.insert(out, {id = "remote:" .. key, label = "@" .. host, detail = path, icon = "server", host = host, path = path})
+			end
+		end
+	end
+	return out
+end
+local function launch_spec(p: any, t: any): any
+	if t.host then return {label = project_name(p) .. " on " .. t.host, host = t.host, path = t.path, folders = 1} end
+	return {project_id = tostring(p.id), label = project_name(p), folders = #project_local_folders(p), primary = t.local_folder}
+end
+local function open_launch_target_picker(s: any, p: any, choose: boolean)
+	local items = {}
+	for _, t in project_launch_targets(p) do
+		table.insert(items, {id = t.id, label = t.label, detail = t.detail, icon = t.icon, data = t})
+	end
+	s.picker = picker.new({
+		kind = "launch-target", title = "New chat in " .. project_name(p),
+		subtitle = "Choose where this chat runs.",
+		icon = "pen", noun = "targets", search = false, items = items,
+		actions = {{id = "close", label = "Cancel", keys = {"esc"}}, {id = "choose", label = if choose then "Choose harness" else "Start chat", keys = {"enter"}, primary = true}},
+		data = {project = p, choose = choose},
+	})
+	s.cx:frame({{"focus", NULL}})
+end
 local function launch_target_for(s: any, key: string?): boolean
 	local row = s.rows[key or s.sel or ""]
 	if row and row.parent then row = s.rows[row.parent] end
 	if row and row.kind == "project" then
 		local p = row.ref
-		s.launch_target = if s.view == "mine" then {project_id = tostring(p.id), label = project_name(p), folders = #(p.folders or {})} else {cwd = p.root, label = project_name(p), folders = 1}
+		if type(p.host) == "string" and p.host ~= "" then return false end
+		if s.view == "mine" then
+			local targets = project_launch_targets(p)
+			if #targets == 0 then return false end
+			s.launch_target = launch_spec(p, targets[1])
+			return true
+		end
+		s.launch_target = {cwd = p.root, label = project_name(p), folders = 1}
 		return true
 	end
-	if row and row.kind == "session" and type(row.ref.cwd) == "string" and row.ref.cwd ~= "" then
+	if row and row.kind == "session" and (type(row.ref.host) ~= "string" or row.ref.host == "") and type(row.ref.cwd) == "string" and row.ref.cwd ~= "" then
 		s.launch_target = {cwd = row.ref.cwd, label = fmt.basename(row.ref.cwd), folders = 1}; return true
 	end
 	if s.ctx_cwd ~= "" then s.launch_target = {cwd = s.ctx_cwd, label = fmt.basename(fmt.path(s.ctx_cwd)), folders = 1}; return true end
@@ -986,17 +1593,53 @@ start_launch = function(s: any, choose: boolean)
 end
 local function new_chat(s: any, key: string?, choose: boolean)
 	if s.launch_pending then return end
-	cancel_flow(s)
-	if not launch_target_for(s, key) then
-		s.editor = editor.new({name = "", folders = {}})
-		s.editor.launch_only = true; s.editor.choose_harness = choose
-		editor.open_browser(s.editor, nil)
-		s.editor.browser.picker.title = "New chat"
-		s.editor.browser.picker.subtitle = "Choose a starting folder"
-		browse(s, nil)
+	local target_row = s.rows[key or s.sel or ""]
+	if target_row and target_row.parent then target_row = s.rows[target_row.parent] end
+	local remote_target = target_row ~= nil and ((target_row.kind == "project" and type(target_row.ref.host) == "string" and target_row.ref.host ~= "")
+		or (target_row.kind == "session" and type(target_row.ref.host) == "string" and target_row.ref.host ~= ""))
+	if remote_target then
+		if target_row and target_row.kind == "project" and s.view == "discovered" and type(target_row.ref.host) == "string" and target_row.ref.host ~= "" and type(target_row.ref.root) == "string" and target_row.ref.root ~= "" then
+			local p = target_row.ref
+			cancel_flow(s)
+			s.launch_target = {label = project_name(p) .. " on " .. p.host, host = p.host, path = p.root, folders = 1}
+			start_launch(s, choose)
+			return
+		end
+		if target_row and target_row.kind == "session" and type(target_row.ref.host) == "string" and target_row.ref.host ~= "" and type(target_row.ref.cwd) == "string" and target_row.ref.cwd ~= "" then
+			local chat = target_row.ref
+			cancel_flow(s)
+			s.launch_target = {label = "@" .. chat.host, host = chat.host, path = chat.cwd, folders = 1}
+			start_launch(s, choose)
+			return
+		end
+		toast(s, "info", "Remote chats open on their host", "Double-click a remote chat to resume it there.")
 		return
 	end
-	start_launch(s, choose)
+	if target_row and target_row.kind == "project" and s.view == "mine" then
+		local p = target_row.ref
+		local targets = project_launch_targets(p)
+		if #targets > 0 then
+			cancel_flow(s)
+			if #targets == 1 then
+				s.launch_target = launch_spec(p, targets[1])
+				start_launch(s, choose)
+			else
+				open_launch_target_picker(s, p, choose)
+			end
+			return
+		end
+	end
+	local suggested = nil
+	if target_row and target_row.kind == "session" and (type(target_row.ref.host) ~= "string" or target_row.ref.host == "") and type(target_row.ref.cwd) == "string" and target_row.ref.cwd ~= "" then
+		suggested = target_row.ref.cwd
+	end
+	cancel_flow(s)
+	-- A discovered local folder is a concrete place: start there directly.
+	if target_row and target_row.kind == "project" and s.view == "discovered" then
+		if launch_target_for(s, key) then start_launch(s, choose); return end
+	end
+	if suggested == nil and s.ctx_cwd ~= "" then suggested = s.ctx_cwd end
+	open_new_chat_picker(s, choose, suggested)
 end
 
 -- Menus and confirmations -------------------------------------------------------------------
@@ -1006,12 +1649,21 @@ local function menu_entries(s: any, key: string): {string}
 	local row = s.rows[key]
 	if not row then return {} end
 	if row.kind == "session" then
-		local ids = {"resume", "copy-resume-command", "copy-chat-id", "-", if row.ref.pinned then "unpin" else "pin", "move-to-project…", if row.ref.archived then "restore" else "archive", "-", if s.mode == "search" then "search-options" else "panel-options", "-", "delete-permanently…"}
+		local remote = type(row.ref.host) == "string" and row.ref.host ~= ""
+		local ids = {"resume", "copy-resume-command", "copy-chat-id", "-", if row.ref.pinned then "unpin" else "pin", "move-to-project…", if row.ref.archived then "restore" else "archive", "-", if s.mode == "search" then "search-options" else "panel-options"}
+		-- Remote chats live on another machine: deletion is refused, so the action is not offered.
+		if not remote then table.insert(ids, "-"); table.insert(ids, "delete-permanently…") end
 		if previewable(row.ref) then table.insert(ids, 2, "preview") end
+		if sv.pr_for_chat(s.prs, row.ref) then table.insert(ids, 2, "open-pr") end
 		return ids
+	elseif row.kind == "live" then
+		return {"live-focus", "live-copy-cwd"}
+	elseif row.kind == "pr" then
+		return {"open-pr", "copy-pr"}
 	elseif row.kind == "project" then
-		if s.view == "mine" then return {"new-chat", "new-chat-with…", "-", "edit-project…", "remove-project…", "-", "panel-options"} end
-		local entries = {"new-chat", "new-chat-with…", "-", "save-as-project…"}
+		if s.view == "mine" then return {"new-chat", "new-chat-with…", "new-chat-anywhere", "-", "edit-project…", "remove-project…", "-", "panel-options"} end
+		if type(row.ref.host) == "string" and row.ref.host ~= "" then return {"new-chat", "new-chat-with…", "new-chat-anywhere", "-", "save-as-project…", "-", "panel-options"} end
+		local entries = {"new-chat", "new-chat-with…", "new-chat-anywhere", "-", "save-as-project…"}
 		-- Chats without a working directory group under an empty root; there is no folder to ignore.
 		if (row.ref.root or "") ~= "" then table.insert(entries, "ignore-source-folder…") end
 		table.insert(entries, "-")
@@ -1036,10 +1688,12 @@ local MENU_META: {[string]: any} = {
 	["archive"] = {label = "Archive", icon = "inbox"},
 	["restore"] = {label = "Restore", icon = "undo"},
 	["delete-permanently…"] = {label = "Delete permanently…", icon = "trash", tone = "error"},
-	["new-chat"] = {label = "New chat", icon = "pen", hint = {if tern.runtime.os == "macos" then "cmd" else "ctrl", "n"}},
+	["new-chat"] = {label = "New chat", icon = "pen", hint = {if tern.runtime.os == "macos" then "shift" else "ctrl", if tern.runtime.os == "macos" then "cmd" else "alt", "n"}},
 	["search-options"] = {label = "Search options…", icon = "sliders", hint = {"shift", "f10"}},
 	["panel-options"] = {label = "Panel options…", icon = "sliders"},
-	["new-chat-with…"] = {label = "New chat with…", icon = "sparkle", hint = {"shift", if tern.runtime.os == "macos" then "cmd" else "ctrl", "n"}},
+	["new-chat-with…"] = {label = "New chat with…", icon = "sparkle", hint = if tern.runtime.os == "macos" then {"alt", "shift", "cmd", "n"} else {"ctrl", "alt", "shift", "n"}},
+	["new-chat-anywhere"] = {label = "New chat on a host or folder…", icon = "server"},
+	["open-chats"] = {label = "Open chats…", icon = "activity", hint = if tern.runtime.os == "macos" then {"alt", "cmd", "o"} else {"ctrl", "alt", "o"}},
 	["edit-project…"] = {label = "Edit project…", icon = "sliders"},
 	["remove-project…"] = {label = "Remove project…", icon = "trash", tone = "error"},
 	["save-as-project…"] = {label = "Save as project…", icon = "folder-plus"},
@@ -1055,17 +1709,23 @@ local MENU_META: {[string]: any} = {
 	["sort=relevance"] = {label = "Sort: Best match", icon = "sparkle"},
 	["recent=folder"] = {label = "Recents: This folder", icon = "folder"},
 	["recent=all"] = {label = "Recents: All chats", icon = "layers"},
+	["open-pr"] = {label = "Open PR in browser", icon = "merge"},
+	["copy-pr"] = {label = "Copy PR URL", icon = "copy"},
+	["live-focus"] = {label = "Focus agent", icon = "activity"},
+	["live-copy-cwd"] = {label = "Copy folder", icon = "copy"},
+	["pr-refresh"] = {label = "Refresh pull requests", icon = "redo"},
 }
 local function open_menu(s: any, key: string?)
 	key = key or s.sel
 	cancel_flow(s)
-	if not key or not s.rows[key] or (s.rows[key].kind ~= "session" and s.rows[key].kind ~= "project") then
-		local ids = if s.mode == "search" then {"scope=workspace", "scope=repository", "scope=all", "-", "filter", "filter-project=all", "-", "sort=updated", "sort=relevance"} else {"new-chat", "new-chat-with…", "create", "-", "recent=folder", "recent=all", "-", "refresh"}
+	local kind = if s.rows[key] then s.rows[key].kind else nil
+	if not key or not kind or (kind ~= "session" and kind ~= "project" and kind ~= "live" and kind ~= "pr") then
+		local ids = if s.mode == "search" then {"scope=workspace", "scope=repository", "scope=all", "-", "filter", "filter-project=all", "-", "sort=updated", "sort=relevance"} else {"new-chat", "new-chat-with…", "new-chat-anywhere", "open-chats", "create", "-", "recent=folder", "recent=all", "-", "refresh", "pr-refresh"}
 		s.menu = {ids = ids, selected = ids[1], title = if s.mode == "search" then "Search options" else "Projects"}
 		return
 	end
 	local row = s.rows[key]
-	if not row or (row.kind ~= "session" and row.kind ~= "project") then return end
+	if not row then return end
 	local ids = menu_entries(s, key)
 	s.sel = key
 	s.menu = {target = key, ids = ids, selected = ids[1]}
@@ -1164,7 +1824,10 @@ local function activate(s: any, key: string?)
 		return
 	end
 	s.sel = key
-	if row.kind == "session" then resume(s, row.ref)
+	if row.kind == "session" then open_chat_row(s, row.ref)
+	elseif row.kind == "live" then action(s, "focus-live", tostring(row.ref.pane))
+	elseif row.kind == "pr" then action(s, "open-pr", fmt.pct(row.ref.pr.url or ""))
+	elseif row.kind == "prmore" then s.pr_show[row.parent or ""] = true; rebuild(s)
 	elseif row.kind == "project" then s.expanded[key] = not s.expanded[key]; rebuild(s)
 	elseif row.kind == "more" then s.more[row.parent] = true; rebuild(s)
 	elseif row.kind == "fewer" then s.more[row.parent] = nil; rebuild(s)
@@ -1200,7 +1863,8 @@ local function change_mode(s: any, mode: string)
 	cancel_flow(s)
 	if s.mode == "workspaces" then workspaces.leave(s) end
 	s.mode = mode; s.page = 0; s.settings_focus = nil
-	if mode == "settings" then watch_shortcuts(s) end
+	if mode == "settings" then watch_shortcuts(s); fetch_remote_status(s) end
+	if mode == "projects" then fetch_prs(s, false) end
 	rebuild(s); reload(s)
 	s.cx:frame({{"focus", NULL}})
 end
@@ -1212,7 +1876,7 @@ end
 
 -- Actions ------------------------------------------------------------------------------------
 
-local SETTINGS = {"default", "new-chat-placement", "icons", "resume-placement", "archived", "ignored", "refresh", "update-auto", "update-auto-install", "update-check", "update-install", "update-copy", "shortcut-projects", "shortcut-search", "shortcut-settings", "keyboard", "keyconfig"}
+local SETTINGS = {"default", "new-chat-placement", "icons", "resume-placement", "archived", "ignored", "refresh", "update-auto", "update-auto-install", "update-check", "update-install", "update-copy", "shortcut-projects", "shortcut-search", "shortcut-settings", "shortcut-new-chat", "shortcut-new-chat-with", "shortcut-open-chats", "shortcut-next-open-chat", "shortcut-prev-open-chat", "keyboard", "keyconfig"}
 local function update_busy(snapshot: any): boolean
 	return snapshot.status == "checking" or snapshot.status == "installing"
 end
@@ -1255,10 +1919,26 @@ end
 local function picker_action(s: any, act: string?)
 	local p = s.picker
 	if not p or not act then return end
-	if act == "close" then if s.busy then hide_busy(s) else cancel_flow(s) end; return end
+	if act == "close" then
+		if (p.kind == "remote-folder-host" or p.kind == "remote-folder-path") and p.data and p.data.launch ~= nil then
+			open_new_chat_picker(s, p.data.launch == true, p.data.suggested)
+			return
+		end
+		if s.busy then hide_busy(s) else cancel_flow(s) end
+		return
+	end
 	if s.busy then return end
 	for _, a in p.actions do if a.id == act and a.disabled then return end end
-	if act == "query" then return end
+	if act == "query" then
+		if p.kind == "remote-add" and p.query then
+			sync_typed_item(p, p.query.text, "Use this SSH host or IP")
+			s.cx:render()
+		elseif p.kind == "remote-folder-path" and p.query then
+			sync_remote_path_item(p, p.query.text)
+			s.cx:render()
+		end
+		return
+	end
 	if act == "clear" then
 		if p.query then tf.set(p.query, ""); p.query_all = false; picker.settle(p) end
 		return
@@ -1302,6 +1982,88 @@ local function picker_action(s: any, act: string?)
 		end
 	elseif p.kind == "filter" then
 		if act == "choose" and it then action(s, "filter-project", it.id); s.picker = nil end
+	elseif p.kind == "remote-add" then
+		if act == "choose" then
+			local host = if it then it.id else trim_text(p.query and p.query.text or "")
+			if not valid_remote_host(host) then
+				p.state = "error"
+				p.message = "Enter an SSH host, user@host, IP or host:port without spaces."
+				s.cx:render()
+				return
+			end
+			local hosts = configured_remote_hosts()
+			if not table.find(hosts, host) then table.insert(hosts, host); save_remote_hosts(hosts) end
+			local on_added = p.data and p.data.on_added
+			s.picker = nil
+			s.remote_error = nil
+			toast(s, "info", "Syncing " .. host, "Mirroring its chat history.")
+			sync_remotes(s, host)
+			fetch_remote_status(s)
+			if type(on_added) == "function" then on_added() end
+		end
+	elseif p.kind == "launch-target" then
+		if act == "choose" and it and p.data and it.data then
+			local project = p.data.project
+			local target = it.data
+			s.picker = nil
+			s.launch_target = launch_spec(project, target)
+			start_launch(s, p.data.choose == true)
+		end
+	elseif p.kind == "open-chats" then
+		if act == "choose" and it then
+			s.picker = nil
+			s.cx:open("tern-projects://focus?pane=" .. tostring(it.id))
+		end
+	elseif p.kind == "new-chat" then
+		if act == "choose" and it then
+			local choose = p.data and p.data.choose == true
+			local suggested = p.data and p.data.suggested
+			if it.id == "suggested" and type(suggested) == "string" and suggested ~= "" then
+				s.picker = nil
+				s.launch_target = {cwd = suggested, label = fmt.basename(fmt.path(suggested)), folders = 1}
+				start_launch(s, choose)
+			elseif it.id == "local" then
+				open_local_new_chat(s, choose)
+			elseif it.id == "add-host" then
+				open_remote_picker(s, function() open_new_chat_picker(s, choose, suggested) end)
+			elseif string.sub(it.id, 1, 5) == "host:" then
+				open_remote_folder_path_picker(s, string.sub(it.id, 6), choose, suggested)
+			end
+		end
+	elseif p.kind == "remote-folder-host" then
+		if act == "choose" and it then
+			local launch = p.data and p.data.launch
+			local suggested = p.data and p.data.suggested
+			if it.id == "add-host" then
+				open_remote_picker(s, function() open_remote_folder_host_picker(s, launch, suggested) end)
+			else
+				open_remote_folder_path_picker(s, it.id, launch, suggested)
+			end
+		end
+	elseif p.kind == "remote-folder-path" then
+		if act == "choose" and it and p.data then
+			local host = p.data.host
+			local path = it.data and it.data.path
+			if type(host) == "string" and valid_remote_path(path) then
+				if p.data.launch ~= nil then
+					local choose = p.data.launch == true
+					s.picker = nil
+					s.launch_target = {label = "@" .. host .. " · " .. tostring(path), host = host, path = path, folders = 1}
+					start_launch(s, choose)
+				else
+					local d = s.editor
+					if d then
+						local folder = "ssh://" .. host .. tostring(path)
+						if table.find(d.folders, folder) then toast(s, "info", "Already in project", folder)
+						else editor.add_folder(d, folder) end
+						s.picker = nil
+						d.focus = "add-folder"
+						s.cx:frame({{"focus", NULL}})
+						focus_editor_field(s)
+					end
+				end
+			end
+		end
 	elseif p.kind == "archived" then
 		if act == "archived-prev" or act == "archived-next" then
 			if p.state == "loading" then return end
@@ -1339,6 +2101,31 @@ local function confirm_action(s: any, id: string)
 		if s.busy and conf.kind ~= "update" and conf.kind ~= "auto-install" then hide_busy(s); return end
 		cancel_flow(s)
 		if s.archived_picker then s.picker = s.archived_picker; s.archived_picker = nil end
+		return
+	end
+	if conf.kind == "remote-forget" then
+		if id ~= "forget-remote" then return end
+		local host = conf.host
+		s.confirm = nil
+		s.remote_syncing = true
+		cli.request({op = "remote-forget", host = host}, function(_, err)
+			s.remote_syncing = false
+			if not live(s) then return end
+			if err then
+				toast(s, "error", "Couldn't forget remote host", fmt.error(err))
+				s.cx:render()
+				return
+			end
+			local hosts = {}
+			for _, h in configured_remote_hosts() do if h ~= host then table.insert(hosts, h) end end
+			save_remote_hosts(hosts)
+			toast(s, "success", "Forgot " .. host, "Its mirrored chats were removed.")
+			cli.run({"index"}, cli.TIMEOUT_INDEX, function()
+				if not live(s) then return end
+				reload(s)
+				fetch_remote_status(s)
+			end)
+		end)
 		return
 	end
 	if s.busy and conf.kind ~= "update" and conf.kind ~= "auto-install" then return end
@@ -1428,18 +2215,124 @@ local function row_action(s: any, act: string, key: string)
 	local row = s.rows[key]
 	if not row then return end
 	s.menu = nil
-	if row.kind == "session" then chat_action(s, act, row.ref); return end
+	if row.kind == "session" then
+		if act == "open-pr" then
+			local pr = sv.pr_for_chat(s.prs, row.ref)
+			if pr and pr.url then s.cx:open(pr.url) end
+			return
+		end
+		chat_action(s, act, row.ref); return
+	end
+	if row.kind == "live" then
+		if act == "live-focus" then action(s, "focus-live", tostring(row.ref.pane))
+		elseif act == "live-copy-cwd" then copy(s, row.ref.cwd or "", "folder") end
+		return
+	end
+	if row.kind == "pr" then
+		if act == "open-pr" then action(s, "open-pr", fmt.pct(row.ref.pr.url or ""))
+		elseif act == "copy-pr" then copy(s, row.ref.pr.url or "", "PR URL") end
+		return
+	end
 	if row.kind ~= "project" then return end
 	local p = row.ref
-	if act == "new-chat" or act == "new-chat-with…" then new_chat(s, key, act == "new-chat-with…")
+	if act == "new-chat-anywhere" then action(s, act, nil)
+	elseif act == "new-chat" or act == "new-chat-with…" then new_chat(s, key, act == "new-chat-with…")
 	elseif act == "edit-project…" then open_editor(s, p)
-	elseif act == "save-as-project…" then open_editor(s, {name = project_name(p), folders = {p.root}})
+	elseif act == "save-as-project…" then
+		if s.view == "discovered" and type(p.host) == "string" and p.host ~= "" and type(p.root) == "string" and p.root ~= "" then
+			open_editor(s, {name = project_name(p), folders = {"ssh://" .. p.host .. p.root}})
+		else
+			open_editor(s, {name = project_name(p), folders = {p.root}})
+		end
 	elseif act == "ignore-source-folder…" and s.view == "discovered" and (p.root or "") ~= "" then confirm_ignore(s, p)
 	elseif act == "remove-project…" then confirm_remove(s, p) end
 end
 action = function(s: any, act: string, value: string?)
 	if act == "dismiss-error" then s.error = nil; return end
+	if act == "toggle-section" then
+		local key = fmt.unpct(value or "")
+		if key ~= "" then
+			s.collapsed = s.collapsed or {}
+			s.collapsed[key] = not s.collapsed[key]
+			remember_collapsed(s.collapsed)
+			rebuild(s)
+			s.cx:render()
+		end
+		return
+	end
 	if act == "preview-close" then close_preview(s); return end
+	if act == "focus-live" then
+		local pane = tonumber(value or "")
+		if pane then s.cx:open("tern-projects://focus?pane=" .. tostring(pane)) end
+		return
+	end
+	if act == "open-pr" then
+		local url = fmt.unpct(value or "")
+		if string.match(url, "^https?://") then s.cx:open(url) end
+		return
+	end
+	if act == "copy-pr" then
+		copy(s, fmt.unpct(value or ""), "PR URL")
+		return
+	end
+	if act == "pr-refresh" then
+		s.settings_focus = "prs"
+		fetch_prs(s, true)
+		return
+	end
+	if act == "remote-add" then
+		open_remote_picker(s)
+		return
+	end
+	if act == "new-chat-anywhere" then
+		cancel_flow(s)
+		open_new_chat_picker(s, false, if s.ctx_cwd ~= "" then s.ctx_cwd else nil)
+		return
+	end
+	if act == "new-chat-launcher" or act == "open-chats" then
+		local payload = {}
+		if type(value) == "string" and value ~= "" then
+			local ok, decoded = pcall(tern.json.decode, value)
+			if ok and type(decoded) == "table" then payload = decoded end
+		end
+		cancel_flow(s)
+		if act == "new-chat-launcher" then
+			local suggested = if type(payload.cwd) == "string" and payload.cwd ~= "" then payload.cwd else s.ctx_cwd
+			open_new_chat_picker(s, payload.choose == true, if suggested ~= "" then suggested else nil)
+		else
+			local chats = payload.chats
+			if type(chats) ~= "table" then chats = s.live or {} end
+			open_open_chats_picker(s, chats)
+		end
+		return
+	end
+	if act == "remote-sync-all" then
+		s.settings_focus = "remote-sync"
+		sync_remotes(s)
+		fetch_remote_status(s)
+		return
+	end
+	if act == "remote-sync" then
+		local host = fmt.unpct(value or "")
+		if host ~= "" then
+			s.settings_focus = "remote:" .. host
+			sync_remotes(s, host)
+			fetch_remote_status(s)
+		end
+		return
+	end
+	if act == "remote-forget" then
+		local host = fmt.unpct(value or "")
+		if host ~= "" then
+			cancel_flow(s)
+			s.confirm = {
+				kind = "remote-forget", title = "Forget remote host “" .. host .. "”?", host = host,
+				body = {c.note("Removes this machine's mirror of the host's chats from the index. Nothing on the remote machine is deleted.")},
+				buttons = {{id = "cancel", label = "Cancel"}, {id = "forget-remote", label = "Forget", variant = "danger"}}, focus = 1,
+			}
+		end
+		return
+	end
 	if act == "cancel-launch" then
 		if not s.launch_pending then return end
 		cancel_flow(s)
@@ -1450,7 +2343,7 @@ action = function(s: any, act: string, value: string?)
 		s.settings_focus = act
 		s.cx:open("tern-projects://" .. act .. "?")
 		return
-	elseif act == "shortcut-copy" and (value == "projects" or value == "search" or value == "settings") then
+	elseif act == "shortcut-copy" and type(value) == "string" and string.match(value, "^[a-z%-]+$") then
 		s.settings_focus = "shortcut-" .. value
 		copy(s, "plugin.tern-projects." .. value, "shortcut action ID")
 		return
@@ -1659,12 +2552,14 @@ local function projects_bar(s: any, cols: number): any
 		c.grow(),
 	}
 	if s.indexing then table.insert(kids, ui.el("span", {class = "tp-spin", title = "Indexing chat history…"}, {ui.node("spinner", {style = "ring"})})) end
-	local shortcut = if tern.runtime.os == "macos" then "⌘N" else "Ctrl+N"
+	local shortcut = if tern.runtime.os == "macos" then "⇧⌘N" else "Ctrl+Alt+N"
+	local chats_shortcut = if tern.runtime.os == "macos" then "⌥⌘O" else "Ctrl+Alt+O"
 	if cols >= 48 then
 		table.insert(kids, c.button(if cols >= 56 then launch_hint(s) else "New chat", "new-chat", {key = "new-chat", icon = "pen", size = "sm", title = launch_hint(s) .. " (" .. shortcut .. ")", disabled = s.launch_pending}))
 	else
 		table.insert(kids, c.icon_button("pen", "new-chat", launch_hint(s) .. " (" .. shortcut .. ")", {key = "new-chat", size = "sm", disabled = s.launch_pending}))
 	end
+	table.insert(kids, c.icon_button("activity", "open-chats", "Open chats (" .. chats_shortcut .. ")", {key = "open-chats", size = "sm"}))
 	table.insert(kids, c.icon_button("redo", "refresh", if s.indexing then "Indexing chat history…" else "Refresh chat history (Ctrl+R)", {key = "refresh", size = "sm", disabled = s.indexing}))
 	return ui.el("div", {key = "bar", class = "tp-bar"}, kids)
 end
@@ -1734,7 +2629,7 @@ local function list_view(s: any): any
 		elseif row.kind == "header" then
 			local extra = if key == "h:projects" then c.icon_button("plus", "create", "Create project", {variant = "ghost", size = "xs", key = "create"})
 				elseif key == "h:recent" then recent_filter_seg(s) else nil
-			table.insert(items, c.header(key, r.label, r.value, extra))
+			table.insert(items, c.header(key, r.label, r.value, extra, {collapsed = r.collapsed == true, act = "toggle-section=" .. fmt.pct(key)}))
 		else
 			local props: any = {key = key}
 			local child = row.parent ~= nil
@@ -1743,31 +2638,129 @@ local function list_view(s: any): any
 				props.tone = fmt.agent_tone(r.agent, s.settings.icon_style)
 				props.label = r.title or r.uid
 				props.value = if r.pinned then {ui.span("\u{f08d} ", "icon"), ui.span(fmt.age(r.updated_ms or 0), "muted")} else fmt.age(r.updated_ms or 0)
-				props.title = fmt.agent_label(r.agent or "") .. " · " .. fmt.path(r.cwd or "") .. (if r.pinned then " · Pinned" else "")
+				local pr = sv.pr_for_chat(s.prs, r)
+				local host = if type(r.host) == "string" then r.host else ""
+				props.title = fmt.agent_label(r.agent or "") .. " · " .. fmt.path(r.cwd or "") .. (if host ~= "" then " · @" .. host else "") .. (if pr then " · PR #" .. tostring(pr.number) .. " " .. (pr.title or "") else "") .. (if r.pinned then " · Pinned" else "")
 				local snippet = s.mode == "search" and s.query.text ~= "" and type(r.snippet) == "string" and r.snippet ~= ""
 				if snippet then
-					props.detail = fmt.snippet_spans(r.snippet, r.title)
+					local spans = fmt.snippet_spans(r.snippet, r.title)
+					if pr then table.insert(spans, ui.span(" ")); table.insert(spans, sv.pr_span(pr)) end
+					props.detail = spans
 					props.role = "tern-projects.result"
 				else
+					-- Folder, then the remote host (after a ·), then the PR chip; the folder truncates first.
+					local parts: {any} = {}
+					if not child and s.mode ~= "search" then
+						local label = if type(r.project_label) == "string" and r.project_label ~= "" then r.project_label else fmt.basename(r.cwd or "")
+						if label ~= "" then table.insert(parts, ui.span(label, "muted")) end
+					end
+					local host_span = sv.host_span(host)
+					if host_span then
+						if #parts > 0 then table.insert(parts, ui.span(" · ", "dim")) end
+						table.insert(parts, host_span)
+					end
+					if pr then
+						if #parts > 0 then table.insert(parts, ui.span(" · ", "dim")) end
+						table.insert(parts, sv.pr_span(pr))
+					end
+					if #parts > 0 then props.detail = parts end
 					props.role = if child then "tern-projects.child" else "tern-projects.chat"
 				end
 				local menu = {}
 				for _, id in menu_ids(s, key) do table.insert(menu, id) end
+				-- Single click selects; double-click sends activate (and Enter activates the selection),
+				-- opening or resuming the chat. No click action, so select is not replaced.
 				props.actions = {menu = menu}
+			elseif row.kind == "live" then
+				local st = sv.live_state(r, os.time())
+				local agent, fallback_icon, fallback_tone = sv.row_agent(r)
+				props.icon = if agent then fmt.agent_icon(agent) else fallback_icon
+				-- Open chat rows stay colorful by harness (or a stable palette) even in monochrome icon mode.
+				props.tone = if agent then fmt.agent_tone(agent, "color") or fallback_tone else fallback_tone
+				local name = if type(r.title) == "string" and r.title ~= "" then r.title else fmt.basename(r.cwd or "Agent")
+				props.label = name
+				local status = ui.span(st.text, st.tone .. " mono")
+				if r.state == "working" then status.fx = "shimmer" end
+				props.value = {status}
+				local parts: {any} = {}
+				local where = fmt.basename(r.cwd or "")
+				if where ~= "" then table.insert(parts, ui.span(where, "muted")) end
+				if type(r.model) == "string" and r.model ~= "" then
+					if #parts > 0 then table.insert(parts, ui.span(" · ", "dim")) end
+					table.insert(parts, ui.span(r.model, "muted"))
+				end
+				if r.focused then
+					if #parts > 0 then table.insert(parts, ui.span(" · ", "dim")) end
+					table.insert(parts, ui.span("current", "accent"))
+				end
+				if #parts > 0 then props.detail = parts end
+				props.title = (r.title or "") .. " · " .. fmt.path(r.cwd or "") .. " · " .. st.text .. (if r.focused then " · Current" else "")
+				props.role = "tern-projects.live"
+				props.actions = {click = "focus-live=" .. tostring(r.pane), dblclick = "ignore", menu = menu_ids(s, key)}
+			elseif row.kind == "pr" then
+				local pr = r.pr
+				props.icon = "merge"
+				props.tone = sv.pr_icon_tone(pr)
+				props.label = "#" .. tostring(pr.number) .. " " .. (pr.title or "")
+				props.value = if pr.updated_ms then fmt.age(pr.updated_ms) else nil
+				local parts: {any} = {}
+				if type(pr.branch) == "string" and pr.branch ~= "" then table.insert(parts, ui.span(pr.branch, "muted")) end
+				local state = if pr.draft and (pr.state or "OPEN") == "OPEN" then "Draft" elseif pr.state == "MERGED" then "Merged" elseif pr.state == "CLOSED" then "Closed" elseif pr.review == "APPROVED" then "Approved" elseif pr.review == "CHANGES_REQUESTED" then "Changes requested" elseif pr.review == "REVIEW_REQUIRED" then "Review required" else nil
+				if state then
+					if #parts > 0 then table.insert(parts, ui.span(" · ", "dim")) end
+					table.insert(parts, ui.span(state, if pr.review == "CHANGES_REQUESTED" then "error" else "muted"))
+				end
+				if #parts > 0 then props.detail = parts end
+				props.title = pr.title or ("PR #" .. tostring(pr.number))
+				props.role = "tern-projects.pr"
+				props.actions = {click = "open-pr=" .. fmt.pct(pr.url or ""), dblclick = "ignore", menu = menu_ids(s, key)}
+			elseif row.kind == "prmore" then
+				props.icon = "merge"; props.label = "+" .. tostring(r.count) .. " more pull requests"; props.role = "tern-projects.more"
+				props.actions = {click = "activate=" .. fmt.pct(key)}
 			elseif row.kind == "project" then
 				local open = s.expanded[key] == true
-				props.icon = if s.view == "mine" then (r.icon or "folder") else (if open then "folder-open" else "folder")
+				local remote_host = if s.view ~= "mine" and type(r.host) == "string" then r.host else ""
+				props.icon = if s.view == "mine" then (r.icon or "folder") elseif remote_host ~= "" then "server" else (if open then "folder-open" else "folder")
 				props.label = project_name(r)
 				props.value = if (r.count or 0) > 0 then tostring(r.count) else nil
 				local collision = (names[string.lower(project_name(r))] or 0) > 1
+				local folders = if s.view == "mine" then (r.folders or {}) else {r.root or ""}
+				local pr = sv.repo_current_pr(s.prs, folders)
+				local folder_detail = nil
 				if s.view == "mine" then
-					local folders = r.folders or {}
 					local function slug(name: string): string return string.gsub(string.lower(name), "[%s_%-]+", "") end
-					props.detail = if collision and folders[1] then fmt.path(folders[1]) elseif #folders > 1 then fmt.plural(#folders, "folder") elseif folders[1] and slug(fmt.basename(folders[1])) ~= slug(project_name(r)) then fmt.basename(folders[1]) else nil
+					local locals = project_local_folders(r)
+					local remote_n = #folders - #locals
+					local base = if collision and locals[1] then fmt.path(locals[1]) elseif #folders > 1 then fmt.plural(#folders, "folder") elseif locals[1] and slug(fmt.basename(locals[1])) ~= slug(project_name(r)) then fmt.basename(locals[1]) else nil
+					if base == nil and remote_n > 0 then base = fmt.plural(#folders, "folder") end
+					if base and remote_n > 0 then base ..= " · " .. tostring(remote_n) .. " remote" end
+					folder_detail = base
+				elseif remote_host ~= "" then
+					folder_detail = r.root
 				elseif collision then
-					props.detail = fmt.path(string.match(r.root or "", "^(.*)[/\\][^/\\]+[/\\]?$") or r.root or "")
+					folder_detail = fmt.path(string.match(r.root or "", "^(.*)[/\\][^/\\]+[/\\]?$") or r.root or "")
 				end
-				props.title = if s.view == "mine" then table.concat(r.folders or {}, "\n") else r.root
+				if remote_host ~= "" or pr then
+					local spans: {any} = {}
+					if remote_host ~= "" then table.insert(spans, sv.host_span(remote_host)) end
+					if pr then
+						if #spans > 0 then table.insert(spans, ui.span(" · ", "dim")) end
+						table.insert(spans, sv.pr_span(pr))
+					end
+					if folder_detail then table.insert(spans, ui.span(" · ", "dim")); table.insert(spans, ui.span(folder_detail, "muted")) end
+					props.detail = spans
+				else
+					props.detail = folder_detail
+				end
+				local title_text = r.root or ""
+				if s.view == "mine" then
+					local lines = {}
+					for _, f in r.folders or {} do table.insert(lines, if is_remote_folder(f) then remote_folder_label(f) else f) end
+					title_text = table.concat(lines, "\n")
+				elseif remote_host ~= "" then
+					title_text = "@" .. remote_host .. " · " .. tostring(r.root)
+				end
+				props.title = title_text
 				props.role = if open then "tern-projects.project-open" else "tern-projects.project"
 				props.actions = {click = "activate=" .. fmt.pct(key), dblclick = "ignore", menu = menu_ids(s, key)}
 			elseif row.kind == "more" then
@@ -1878,6 +2871,59 @@ local function shortcut_keys(chords: {string}?): any
 	return ui.el("div", {class = "tp-shortcut-keys"}, keys)
 end
 
+local function remote_view(s: any): any
+	local f = s.settings_focus
+	local configured = configured_remote_hosts()
+	local status_by_host: {[string]: any} = {}
+	if type(s.remote_status) == "table" then
+		for _, h in s.remote_status.hosts or {} do
+			if type(h.host) == "string" then status_by_host[h.host] = h end
+		end
+	end
+	local rows: {any} = {}
+	for _, host in configured do
+		local st = status_by_host[host]
+		local desc
+		if st and type(st.error) == "string" and st.error ~= "" then
+			desc = fmt.error(st.error)
+		elseif st and type(st.synced_ms) == "number" then
+			desc = "Synced " .. fmt.ago(st.synced_ms)
+			if type(st.sessions) == "number" then desc ..= " · " .. fmt.plural(st.sessions, "chat") end
+			if type(st.remote_home) == "string" and st.remote_home ~= "" then desc ..= " · " .. st.remote_home end
+		else
+			desc = "Not synced yet."
+		end
+		table.insert(rows, setting_row("remote:" .. host, f == "remote:" .. host, host, desc, ui.el("div", {class = "tp-set-b"}, {
+			c.button(if s.remote_syncing then "Syncing…" else "Sync", "remote-sync=" .. fmt.pct(host), {size = "sm", icon = "redo", disabled = s.remote_syncing}),
+			c.icon_button("trash", "remote-forget=" .. fmt.pct(host), "Forget " .. host, {size = "sm", variant = "ghost"}),
+		})))
+	end
+	if #configured == 0 then
+		table.insert(rows, ui.el("div", {class = "tp-set"}, {
+			ui.el("div", {class = "tp-set-l"}, {
+				ui.el("div", {class = "tp-set-t", text = "No remote hosts"}),
+				ui.el("div", {class = "tp-set-d", text = "Add an SSH host to mirror its chat history and resume its chats over SSH."}),
+			}),
+		}))
+	end
+	if s.remote_error then table.insert(rows, c.banner("remote-error", "error", "warn", s.remote_error)) end
+	table.insert(rows, setting_row("remote-add", f == "remote-add", "Add remote host…", "From ~/.ssh/config, Tailscale, or any user@host, IP or host:port you type.", c.button("Add…", "remote-add", {size = "sm", icon = "plus", focused = f == "remote-add"})))
+	return ui.el("div", {class = "tp-card"}, rows)
+end
+local function prs_description(s: any): string
+	if s.prs_loading then return "Loading pull requests from GitHub…" end
+	if s.prs_error then return fmt.error(s.prs_error) end
+	if s.prs_gh == "ok" then
+		return "Showing PR state from gh" .. (if s.prs_at then " · updated " .. fmt.ago(s.prs_at * 1000) else "")
+	elseif s.prs_gh == "missing" then
+		return "Install GitHub CLI (gh) to show pull requests on chats and projects."
+	elseif s.prs_gh == "unauthenticated" then
+		return "Run gh auth login to show pull requests."
+	elseif s.prs_gh == "error" then
+		return if type(s.prs_message) == "string" and s.prs_message ~= "" then s.prs_message else "gh failed. Check the GitHub CLI."
+	end
+	return "Checked when projects load; pull requests appear on chats and projects."
+end
 local function settings_view(s: any): any
 	local f = s.settings_focus
 	local default = s.settings.default_harness
@@ -1886,7 +2932,11 @@ local function settings_view(s: any): any
 	local archived = s.archived_total
 	local mod = if tern.runtime.os == "macos" then "cmd" else "ctrl"
 	local global_keys = {}
-	for _, sc in {{"projects", "Open Projects"}, {"search", "Search everywhere"}, {"settings", "Projects Settings"}} do
+	for _, sc in {
+		{"projects", "Open Projects"}, {"search", "Search everywhere"}, {"settings", "Projects Settings"},
+		{"new-chat", "New chat (anywhere)"}, {"new-chat-with", "New chat with… (anywhere)"},
+		{"open-chats", "Open chats…"}, {"next-open-chat", "Next open chat"}, {"prev-open-chat", "Previous open chat"},
+	} do
 		table.insert(global_keys, ui.el("div", {key = sc[1], class = "tp-kbd-row"}, {
 			ui.el("span", {text = sc[2]}),
 			ui.el("div", {class = "tp-shortcut-controls"}, {
@@ -1906,8 +2956,10 @@ local function settings_view(s: any): any
 		{"Resume chat / toggle project", {"enter"}},
 		{"Preview chat (Projects)", {"space"}},
 		{"Actions / search or panel options", {"shift", "f10"}},
-		{"New chat", {mod, "n"}},
-		{"New chat with…", {"shift", mod, "n"}},
+		{"New chat", if tern.runtime.os == "macos" then {"shift", "cmd", "n"} else {"ctrl", "alt", "n"}},
+		{"New chat with…", if tern.runtime.os == "macos" then {"alt", "shift", "cmd", "n"} else {"ctrl", "alt", "shift", "n"}},
+		{"Open chats…", if tern.runtime.os == "macos" then {"alt", "cmd", "o"} else {"ctrl", "alt", "o"}},
+		{"Next / previous open chat", if tern.runtime.os == "macos" then {"ctrl", "alt", "cmd", "] / ["} else {"ctrl", "alt", "shift", "] / ["}},
 		{"Copy resume command", {"ctrl", "y"}},
 		{"Refresh", {"ctrl", "r"}},
 		{"Clear search / selection; close sheet", {"esc"}},
@@ -1942,6 +2994,13 @@ local function settings_view(s: any): any
 			setting_row("refresh", f == "refresh", "Chat index", index_desc,
 				c.button(if s.indexing then "Refreshing…" else "Refresh", "refresh", {size = "sm", icon = "redo", disabled = s.indexing, focused = f == "refresh"})),
 		}),
+		ui.el("div", {class = "tp-sec-t", text = "Pull requests"}),
+		ui.el("div", {class = "tp-card"}, {
+			setting_row("prs", f == "prs", "GitHub pull requests", prs_description(s),
+				c.button(if s.prs_loading then "Refreshing…" else "Refresh", "pr-refresh", {size = "sm", icon = "redo", disabled = s.prs_loading, focused = f == "prs"})),
+		}),
+		ui.el("div", {class = "tp-sec-t", text = "Remote hosts"}),
+		remote_view(s),
 		ui.el("div", {class = "tp-sec-t", text = "Plugin updates"}),
 		updates_view(s),
 		ui.el("div", {class = "tp-sec-t", text = "Global shortcuts"}),
@@ -2078,12 +3137,13 @@ local function preview_view(s: any): any
 	})
 end
 local function layer_view(s: any): any?
+	-- Remote-folder pickers open over an editor draft; the browser owns its own picker.
+	if s.picker and not (s.editor and s.editor.browser) then return ui.col({picker.view(s.picker, s.busy)}) end
 	if s.editor then
 		local d = s.editor
 		if d.browser then return ui.col({picker.view(d.browser.picker, s.busy)}) end
 		return ui.col({editor.view(d, s.busy)})
 	end
-	if s.picker then return ui.col({picker.view(s.picker, s.busy)}) end
 	local kids: {any} = {}
 	-- Workspaces hides the drawer like Settings: its own dialogs keep the layer.
 	if s.preview and s.mode ~= "settings" and s.mode ~= "workspaces" then table.insert(kids, preview_view(s)) end
@@ -2107,7 +3167,7 @@ local panel: BlockDef<any> = {
 			if type(saved) == "table" and (saved.recents == "all" or saved.recents == "folder") then return saved.recents end
 			return stored_filter() or "folder"
 		end
-		local s: any = {cx = cx, mode = args and args[1] or "projects", ctx_cwd = carried_cwd or (args and args[2] or ""), view = "mine", recent_filter = initial_filter(), recent_scope = nil, recent_pending = nil, recent_error = nil, projects = {}, pinned = {}, recent = {}, expanded = {}, more = {}, settings = {icon_style = "color"}, query = tf.new(""), query_all = false, scope = "all", sort = "updated", results = {}, total = 0, offset = 0, page = 0, rows = {}, order = {}, gen = 0, tokens = {}, alive = true, busy = false, indexing = false, loaded = false, archived = {}, launch_pending = false, launch_slow = false, launch_wait_seq = 0}
+		local s: any = {cx = cx, mode = args and args[1] or "projects", ctx_cwd = carried_cwd or (args and args[2] or ""), view = "mine", recent_filter = initial_filter(), recent_scope = nil, recent_pending = nil, recent_error = nil, projects = {}, pinned = {}, recent = {}, expanded = {}, more = {}, collapsed = stored_collapsed(), settings = {icon_style = "color"}, query = tf.new(""), query_all = false, scope = "all", sort = "updated", results = {}, total = 0, offset = 0, page = 0, rows = {}, order = {}, gen = 0, tokens = {}, alive = true, busy = false, indexing = false, loaded = false, archived = {}, launch_pending = false, launch_slow = false, launch_wait_seq = 0, live = {}, prs = {}, pr_show = {}, prs_gh = nil, prs_loading = false, prs_token = 0, prs_at = 0, prs_error = nil, remote_status = nil, remote_syncing = false, remote_error = nil, last_resume = nil}
 		workspaces.init(s, live, function(state: any, cwd: string, choose: boolean?)
 			if state.launch_pending then return end
 			cancel_flow(state)
@@ -2126,7 +3186,6 @@ local panel: BlockDef<any> = {
 			if type(saved.query) == "string" then tf.set(s.query, saved.query) end
 		end
 		if s.mode == "workspaces" and not s.workspaces.available then s.mode = "projects" end
-		pcall(tern.fs.write, tern.plugin.data .. "/panel-cols", tostring(cx.cols))
 		s.update_snapshot = updates.get()
 		s.update_unsubscribe = updates.subscribe(function()
 			if not live(s) then return end
@@ -2151,6 +3210,15 @@ local panel: BlockDef<any> = {
 			tern.timer(120000, function() if not live(s) then s.alive = false; return end; refresh(s, true); tick() end)
 		end
 		tick()
+		-- Elapsed times in the Open chats section tick once a second while an agent runs.
+		local function live_tick()
+			tern.timer(1000, function()
+				if not live(s) then return end
+				if has_active_live(s) then s.cx:render() end
+				live_tick()
+			end)
+		end
+		live_tick()
 		return s
 	end,
 	save = function(s) return {mode = s.mode, view = s.view, query = s.query.text, scope = s.scope, sort = s.sort, recents = s.recent_filter, ctx_cwd = s.ctx_cwd} end,
@@ -2207,6 +3275,11 @@ local panel: BlockDef<any> = {
 			end
 			return true
 		end
+		if s.picker and not (s.editor and s.editor.browser) then
+			local _, intent = picker.key(s.picker, k)
+			picker_action(s, intent)
+			return true
+		end
 		if s.editor then
 			local d = s.editor
 			if d.browser then
@@ -2217,11 +3290,6 @@ local panel: BlockDef<any> = {
 			local handled, intent, value = editor.key(d, k)
 			editor_intent(s, intent, value)
 			return handled
-		end
-		if s.picker then
-			local _, intent = picker.key(s.picker, k)
-			picker_action(s, intent)
-			return true
 		end
 		if s.confirm then return confirm_key(s, k) end
 		if s.menu then return menu_key(s, k) end
@@ -2241,7 +3309,8 @@ local panel: BlockDef<any> = {
 			return true
 		end
 		if name == "r" and k.ctrl then refresh(s); return true end
-		if name == "n" and (k.meta or (k.ctrl and tern.runtime.os ~= "macos")) then new_chat(s, nil, k.shift == true); return true end
+		if name == "n" and k.alt and (k.meta or k.ctrl) then new_chat(s, nil, true); return true end
+		if name == "n" and (k.meta or (k.ctrl and tern.runtime.os ~= "macos")) then new_chat(s, nil, false); return true end
 		if name == "/" and s.mode ~= "search" then change_mode(s, "search"); return true end
 		if name == "escape" and s.mode ~= "search" then
 			s.sel = nil; s.settings_focus = nil; return true
@@ -2279,6 +3348,15 @@ local panel: BlockDef<any> = {
 	end,
 	event = function(s, ev, cx)
 		local id, name = ev.id or "", ev.ev
+		if name == "action" and ev.act == "live-agents" then
+			local ok, data = pcall(tern.json.decode, ev.value or "")
+			if ok and type(data) == "table" then
+				s.live = data.agents or {}
+				if s.mode == "projects" then rebuild(s) end
+				cx:render()
+			end
+			return
+		end
 		if name == "action" and ev.act == "follow-cwd" then
 			if follow_cwd(s, ev.value) then cx:render() end
 			return
@@ -2336,11 +3414,12 @@ local panel: BlockDef<any> = {
 			end
 		elseif name == "action" then
 			local act, value = ev.act or "", ev.value
-			if act == "cancel-launch" then action(s, act, value)
+			if act == "cancel-launch" or act == "new-chat-launcher" or act == "open-chats" then action(s, act, value)
 			elseif string.sub(act, 1, 5) == "open=" then
 				local payload = string.sub(act, 6)
 				local mode, cwd = string.match(payload, "^([^:]+):?(.*)")
 				if mode then s.editor = nil; cancel_flow(s); if cwd ~= "" then s.ctx_cwd = cwd end; change_mode(s, mode) end
+			elseif s.picker and not (s.editor and s.editor.browser) then picker_action(s, act)
 			elseif s.editor then
 				if s.editor.browser then
 					if act == "close" or act == "add" then browser_intent(s, act, nil)
@@ -2351,7 +3430,6 @@ local panel: BlockDef<any> = {
 						browser_query(s)
 					end
 				elseif act == "editor" then action(s, act, value) end
-			elseif s.picker then picker_action(s, act)
 			elseif s.confirm then
 				if act == "confirm" and value then confirm_action(s, value) end
 			elseif s.menu then
