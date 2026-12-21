@@ -63,6 +63,11 @@ local function fixture()
 		f.state.pending_plan = {cwd = "/project", command = "codex"}
 		panel.event(f.state, {ev = "action", act = "confirm", value = "launch-accept"}, cx)
 	end
+	f.start_terminal = function()
+		f.state.confirm = {kind = "launch", buttons = {}}
+		f.state.pending_plan = {cwd = "/project", command = ""}
+		panel.event(f.state, {ev = "action", act = "confirm", value = "launch-accept"}, cx)
+	end
 	f.choose = function(placement) fake.kv.set("resume-placement:v1", placement) end
 	f.choose_new = function(placement) fake.kv.set("new-chat-placement:v1", placement) end
 	f.resume = function()
@@ -112,6 +117,15 @@ successful.reply(0, {sessions = {{id = 7, tabs = {{blocks = {{id = 42}}}}}}})
 assert(successful.argv()[2] == "new" and successful.argv()[3] == "tab", "New chat ignores the Resume preference")
 successful.reply(0, {block = 70})
 assert(#successful.links == 0, "Successful CLI launches must not send a fallback link")
+
+local terminal = fixture()
+terminal.start_terminal()
+terminal.reply(0, {sessions = {{id = 7, tabs = {{blocks = {{id = 42}}}}}}})
+local terminal_argv = terminal.argv()
+assert(terminal_argv[2] == "new" and terminal_argv[3] == "tab" and not table.find(terminal_argv, "--"), "Terminal launch opens a tab without an explicit command")
+terminal.reply(1, "")
+terminal.receive()
+assert(terminal.tabs == 1 and terminal.tab_opts.cwd == "/project" and terminal.tab_opts.command == nil, "Terminal fallback opens a default shell tab in the requested directory")
 
 for _, direction in {"right", "down"} do
 	local fresh = fixture()

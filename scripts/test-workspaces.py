@@ -83,7 +83,15 @@ local function settle(index)
     if p.op == "snapshot" then data = {projects = projects, settings = settings, pinned = {}, recent = {}}; err = snapshot_error
     elseif p.op == "archived" then data = {sessions = {}, total = 0}
     elseif p.op == "harnesses" then data = {harnesses = {{id = "codex", label = "Codex", installed = true, multi_root = true, path = "/bin/codex"}, {id = "omp", label = "OMP", installed = false, reason = "OMP CLI was not found"}}}
-    elseif p.op == "launch-plan" then data = {cwd = p.cwd, command = p.harness .. " --fixture", warnings = {}}; err = launch_error
+    elseif p.op == "settings-update" then
+        if p.default_harness ~= nil then settings.default_harness = (if p.default_harness == false then nil else p.default_harness) end
+        if p.custom_commands ~= nil then settings.custom_commands = p.custom_commands end
+        data = {settings = settings}
+    elseif p.op == "launch-plan" then
+        local command = (if p.harness == "custom" then p.custom_command or ""
+            elseif p.harness == "terminal" then ""
+            else p.harness .. " --fixture")
+        data = {cwd = p.cwd, command = command, warnings = {}}; err = launch_error
     elseif p.op == "folders" then data = {path = p.path}
     elseif p.op == "project-save" then
         local project = {id = tostring(#projects + 1), name = p.name, folders = table.clone(p.folders)}
@@ -517,11 +525,26 @@ flush()
 check(s.picker.subtitle == "Start in other", "ready workspace picker shows the checkout subtitle")
 action(s, "choose"); flush()
 check(launched[#launched].cwd == "/mount/other" and launched[#launched].command == "codex --fixture", "picker choice launches in the checkout")
-settings.default_harness = "omp"; launch_error = "OMP CLI is not installed"
-workspace_action(s, "open", "other"); flush()
-check(s.picker and s.picker.kind == "harness" and s.default_unavailable ~= nil, "unavailable default falls back through Projects' standard picker")
-launch_error = nil; action(s, "close")
-view(s)
+ settings.default_harness = "omp"; launch_error = "OMP CLI is not installed"
+ workspace_action(s, "open", "other"); flush()
+ check(s.picker and s.picker.kind == "harness" and s.default_unavailable ~= nil, "unavailable default falls back through Projects' standard picker")
+ launch_error = nil; action(s, "close")
+ settings.default_harness = "custom:omp-astra"
+ settings.custom_commands = {{id = "omp-astra", name = "omp-astra", command = "omp-astra --profile work"}}
+ local before_custom = #calls
+ workspace_action(s, "open", "other"); flush()
+ local custom_plan = nil
+ for i = before_custom + 1, #calls do if calls[i].op == "launch-plan" then custom_plan = calls[i] end end
+ check(custom_plan and custom_plan.harness == "custom" and custom_plan.custom_command == "omp-astra --profile work", "custom default sends its command to launch-plan")
+ check(launched[#launched].command == "omp-astra --profile work", "custom command is launched verbatim")
+ settings.default_harness = "terminal"
+ workspace_action(s, "open", "other"); flush()
+ check(launched[#launched].command == "", "terminal default opens a default shell")
+ settings.default_harness = "custom:missing"; settings.custom_commands = {}
+ workspace_action(s, "open", "other"); flush()
+ check(s.picker and s.picker.kind == "harness" and s.default_unavailable ~= nil, "missing custom default falls back to the picker")
+ action(s, "close")
+ view(s)
 s.workspaces.selected = "checkout:unassigned:/tmp/ws-test/other:other"
 settings.default_harness = "codex"
 panel.key(s, {name = "n", ctrl = true, shift = true}, cx)
@@ -539,12 +562,35 @@ for _, key in {{name = "n", ctrl = true}, {name = "n", meta = true}} do
     action(s, "choose"); flush()
     check(#launched == before_launch + 1 and launched[#launched].cwd == s.ctx_cwd, "choosing the suggested folder still launches in the followed folder")
 end
-workspaces.leave(s)
-local p = start("projects")
-action(p, "create"); flush(); action(p, "editor", "save"); flush()
-check(p.mode == "projects" and not p.editor and not p.workspaces.active, "Projects-origin saving retains Projects-mode behavior")
-action(p, "create"); flush(); action(p, "editor", "cancel")
-check(p.mode == "projects" and not p.editor, "Projects-origin cancellation remains unchanged")
+ workspaces.leave(s)
+ local p = start("projects")
+ action(p, "create"); flush(); action(p, "editor", "save"); flush()
+ check(p.mode == "projects" and not p.editor and not p.workspaces.active, "Projects-origin saving retains Projects-mode behavior")
+ action(p, "create"); flush(); action(p, "editor", "cancel")
+ check(p.mode == "projects" and not p.editor, "Projects-origin cancellation remains unchanged")
+ settings = {default_harness = "omp", custom_commands = {}}
+ local sp = start("projects")
+ action(sp, "mode", "settings"); flush()
+ action(sp, "custom-commands"); flush()
+ check(sp.picker and sp.picker.kind == "custom-commands", "Settings opens the custom commands manager")
+ action(sp, "choose"); flush()
+ check(sp.picker and sp.picker.kind == "custom-command", "Add custom command opens the command editor")
+ tf.set(sp.picker.query, "omp-astra --profile work")
+ action(sp, "save"); flush()
+ check(sp.settings.custom_commands and #sp.settings.custom_commands == 1, "saving adds a custom command")
+ check(sp.settings.custom_commands[1].name == "omp-astra" and sp.settings.custom_commands[1].command == "omp-astra --profile work", "custom command derives its name and keeps its full command")
+ check(sp.picker and sp.picker.kind == "custom-commands", "saving returns to the custom commands manager")
+ action(sp, "close"); flush()
+ action(sp, "default-picker"); flush()
+ local has_custom, has_terminal = false, false
+ for _, it in sp.picker.items do
+     if it.id == "custom:omp-astra" then has_custom = true end
+     if it.id == "terminal" then has_terminal = true end
+ end
+ check(has_custom and has_terminal, "Default harness picker lists custom commands and Terminal")
+ sp.picker.selected = "custom:omp-astra"
+ action(sp, "choose"); flush()
+ check(sp.settings.default_harness == "custom:omp-astra", "choosing a custom command sets it as default")
 print("Workspace frontend: " .. tostring(assertions) .. " assertions passed (no model or network)")
 '''
     modules = []

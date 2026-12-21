@@ -721,7 +721,7 @@ local function chat_placement(kind: string): ChatPlacement
 end
 local function open_chat(s: any, cwd: string, command: string, resuming: boolean)
 	if not live(s) then return end
-	if cwd == "" or command == "" or string.find(cwd, "[%z\r\n]") or string.find(command, "[%z\r\n]") then
+	if cwd == "" or string.find(cwd, "[%z\r\n]") or string.find(command, "[%z\r\n]") then
 		toast(s, "error", "Invalid chat launch", "The working directory or command is missing or invalid.")
 		return
 	end
@@ -993,6 +993,8 @@ local function browser_query(s: any)
 end
 local launch_plan: (any, string, boolean) -> ()
 local harness_picker: (any, string) -> ()
+local custom_commands_picker: (any) -> ()
+local custom_command_picker: (any, string?, string?, boolean?) -> ()
 local start_launch: (any, boolean) -> ()
 local function browser_intent(s: any, intent: string?, value: string?)
 	local d = s.editor
@@ -1318,6 +1320,43 @@ local function launch_label(s: any): string?
 	local t = s.launch_target
 	return t and t.label
 end
+local function custom_commands(s: any): {any}
+	if type(s.settings.custom_commands) == "table" then return s.settings.custom_commands end
+	return {}
+end
+local function custom_command_by_id(s: any, id: string): any?
+	for _, c in custom_commands(s) do if c.id == id then return c end end
+end
+local function custom_for_harness(s: any, harness: string): any?
+	local id = string.match(harness, "^custom:(.+)$")
+	if id then return custom_command_by_id(s, id) end
+end
+local function harness_label(s: any, harness: string): string
+	if harness == "terminal" then return "Terminal" end
+	local c = custom_for_harness(s, harness)
+	if c then return c.name or c.command or "Custom command" end
+	return fmt.agent_label(harness)
+end
+local function harness_icon(s: any, harness: string): string
+	if harness == "terminal" or custom_for_harness(s, harness) then return "terminal" end
+	return fmt.agent_icon(harness)
+end
+local function custom_command_name(text: string): string
+	local quoted = string.match(text, '^"([^"]+)"') or string.match(text, "^'([^']+)'")
+	local token = quoted or string.match(text, "^%S+") or text
+	return fmt.basename(token)
+end
+local function custom_command_id(commands: {any}, base: string): string
+	local slug = string.gsub(string.lower(base), "[^a-z0-9._-]+", "-")
+	slug = string.gsub(slug, "^%-+", "")
+	slug = string.gsub(slug, "%-+$", "")
+	if slug == "" then slug = "command" end
+	local used = {}
+	for _, c in commands do used[c.id] = true end
+	local id, n = slug, 1
+	while used[id] do n += 1; id = slug .. "-" .. tostring(n) end
+	return id
+end
 harness_picker = function(s: any, purpose: string)
 	local default = s.settings.default_harness
 	local is_default = purpose == "default"
@@ -1325,6 +1364,9 @@ harness_picker = function(s: any, purpose: string)
 	local seeds = {}
 	if is_default then table.insert(seeds, {id = "ask", label = "Ask every time", icon = "help", disabled = true}) end
 	for _, id in {"omp", "claude", "codex", "pi", "opencode", "cursor"} do table.insert(seeds, {id = id, label = fmt.agent_label(id), icon = fmt.agent_icon(id), disabled = true}) end
+	table.insert(seeds, {id = "terminal", label = "Terminal", icon = "terminal", disabled = true})
+	for _, c in custom_commands(s) do table.insert(seeds, {id = "custom:" .. c.id, label = c.name or c.command, icon = "terminal", disabled = true}) end
+	table.insert(seeds, {id = "add-custom", label = "Add custom command…", icon = "plus", disabled = true})
 	local actions = {{id = "close", label = "Cancel", keys = {"esc"}}, {id = "retry-harnesses", label = "Retry tool check", keys = {"ctrl+r"}, disabled = true}, {id = "choose", label = if is_default then "Use as default" else "Start chat", keys = {"enter"}, primary = true}}
 	if not is_default then table.insert(actions, {id = "choose-default", label = "Start & set default", keys = {if tern.runtime.os == "macos" then "cmd+enter" else "ctrl+enter"}, disabled = true, ["end"] = true}) end
 	open_picker(s, {
@@ -1368,6 +1410,28 @@ harness_picker = function(s: any, purpose: string)
 				badges = badges,
 			})
 		end
+		local terminal_badges = {}
+		if default == "terminal" then table.insert(terminal_badges, {text = "Default", tone = "accent"}) end
+		table.insert(items, {
+			id = "terminal", label = "Terminal", icon = fmt.agent_icon("terminal"), tone = fmt.agent_tone("terminal", s.settings.icon_style),
+			detail = if is_default then "Open a shell; pick your own agent or profile" else (if remote then "Open a shell on " .. tostring(remote) else "Open a shell in this folder"),
+			title = "Open a shell and choose your agent or profile yourself",
+			group = "Custom", badges = terminal_badges,
+		})
+		for _, c in custom_commands(s) do
+			local id = "custom:" .. c.id
+			local badges = {}
+			if default == id then table.insert(badges, {text = "Default", tone = "accent"}) end
+			table.insert(items, {
+				id = id, label = c.name or c.command, icon = fmt.agent_icon("custom"), tone = fmt.agent_tone("custom", s.settings.icon_style),
+				detail = c.command, title = c.command, group = "Custom", badges = badges,
+			})
+		end
+		table.insert(items, {
+			id = "add-custom", label = "Add custom command…", detail = "Create a named command like omp-astra",
+			icon = "plus", group = "Custom",
+		})
+		installed = true
 		p.items = items; p.state = "ready"; p.data.verified = true
 		for _, a in p.actions do if a.id == "choose-default" then a.disabled = not installed end end
 		if is_default then
@@ -1387,6 +1451,37 @@ harness_picker = function(s: any, purpose: string)
 			for _, a in p.actions do if a.id == "retry-harnesses" then a.disabled = false end end
 		end
 	end)
+end
+custom_commands_picker = function(s: any)
+	local items = {{id = "add", label = "Add custom command…", detail = "Run your own command, like omp-astra or omp-work --profile work", icon = "plus"}}
+	for _, c in custom_commands(s) do
+		table.insert(items, {id = c.id, label = c.name or c.command, detail = c.command, title = c.command, icon = fmt.agent_icon("custom"), tone = fmt.agent_tone("custom", s.settings.icon_style)})
+	end
+	open_picker(s, {
+		kind = "custom-commands", title = "Custom commands",
+		subtitle = "Named commands appear in New chat with… and can be the default harness.",
+		icon = "terminal", noun = "commands", search = true, placeholder = "Filter commands",
+		state = "ready", items = items,
+		actions = {{id = "close", label = "Close", keys = {"esc"}}, {id = "choose", label = "Open", keys = {"enter"}, primary = true}},
+	})
+end
+custom_command_picker = function(s: any, return_to: string?, edit_id: string?, make_default: boolean?)
+	local existing = if edit_id then custom_command_by_id(s, edit_id) else nil
+	local actions = {{id = "close", label = if return_to == "default" or return_to == "custom-commands" or return_to == "launch" then "Back" else "Cancel", keys = {"esc"}}}
+	if existing then
+		table.insert(actions, {id = "remove", label = "Remove command", keys = {if tern.runtime.os == "macos" then "cmd+backspace" else "ctrl+backspace"}, danger = true})
+	end
+	table.insert(actions, {id = "save", label = "Save command", keys = {"enter"}, primary = true})
+	open_picker(s, {
+		kind = "custom-command",
+		title = if existing then "Edit custom command" else "Add custom command",
+		subtitle = "Command run when you start a new chat, e.g. omp-astra or omp-work --profile work.",
+		icon = "terminal", noun = "commands", search = true, filter = false,
+		query = if existing and type(existing.command) == "string" then existing.command else "",
+		placeholder = "Command, e.g. omp-astra", state = "ready", items = {},
+		actions = actions,
+		data = {return_to = return_to, edit_id = edit_id, make_default = make_default == true},
+	})
 end
 local function load_archived_page(s: any, p: any, offset: number)
 	p.state = "loading"
@@ -1456,11 +1551,15 @@ launch_plan = function(s: any, harness: string, from_default: boolean)
 	s.launch_harness = harness
 	begin_launch_wait(s, "launch-plan")
 	if s.picker then s.picker.state = "loading"; s.picker.message = "Preparing launch…" end
+	local custom = custom_for_harness(s, harness)
+	local api_harness = if harness == "terminal" then "terminal" elseif custom then "custom" else harness
+	local custom_command = if custom then custom.command else nil
+	local label = harness_label(s, harness)
 	local payload
 	if target.host and target.path then
-		payload = {op = "remote-launch", harness = harness, host = target.host, path = target.path}
+		payload = {op = "remote-launch", harness = api_harness, host = target.host, path = target.path, custom_command = custom_command}
 	else
-		payload = {op = "launch-plan", harness = harness, project_id = target.project_id, cwd = target.cwd, primary = target.primary}
+		payload = {op = "launch-plan", harness = api_harness, project_id = target.project_id, cwd = target.cwd, primary = target.primary, custom_command = custom_command}
 	end
 	request(s, payload, function(plan)
 		end_launch_wait(s)
@@ -1476,7 +1575,6 @@ launch_plan = function(s: any, harness: string, from_default: boolean)
 			elseif omitted then table.insert(unsupported, {path = omitted})
 			elseif not string.match(w, " will open the primary folder only%.") then table.insert(notes, w) end
 		end
-		local label = fmt.agent_label(harness)
 		local function folder_row(path: string, icon: string, tag: any?, title: string?): any
 			local kids: {any} = {ui.node("icon", {name = icon, tone = if icon == "warn" then "warning" else nil}), ui.node("text", {text = display_path(path, math.max(18, (s.cols or 44) - 20)), truncate = "start", grow = 1, title = title or path, role = "tern-projects.path"})}
 			if tag then table.insert(kids, tag) end
@@ -1497,7 +1595,7 @@ launch_plan = function(s: any, harness: string, from_default: boolean)
 			table.insert(body, ui.el("div", {class = "tp-folders"}, left_out))
 		end
 		for _, n in notes do table.insert(body, c.note(n)) end
-		if #unsupported > 0 and #(plan.manual_commands or {}) == 0 then
+		if #unsupported > 0 and #(plan.manual_commands or {}) == 0 and api_harness ~= "custom" and api_harness ~= "terminal" then
 			table.insert(body, c.note(label .. " has no command to add folders after the chat starts.", "muted"))
 		end
 		for i, cmd in plan.manual_commands or {} do
@@ -1514,7 +1612,7 @@ launch_plan = function(s: any, harness: string, from_default: boolean)
 				buttons = {{id = "cancel", label = "Cancel"}, {id = "edit-launch-project", label = "Edit project…", variant = "primary"}}, focus = 1, data = target}
 		elseif from_default and (string.find(err, " CLI is not installed", 1, true) or string.find(err, " is unavailable:", 1, true)) then
 			-- The default tool is gone: say why and hand over to the picker instead of failing quietly.
-			s.default_unavailable = fmt.agent_label(harness) .. " isn't available. " .. message
+			s.default_unavailable = label .. " isn't available. " .. message
 			toast(s, "error", "Couldn't prepare new chat", message)
 			harness_picker(s, "launch")
 		elseif s.picker then s.picker.state = "ready"; s.picker.message = message; toast(s, "error", "Couldn't prepare new chat", message)
@@ -1590,6 +1688,16 @@ start_launch = function(s: any, choose: boolean)
 	s.default_unavailable = nil
 	-- An installed default needs one launch plan, not the whole tool survey.
 	if choose or type(default) ~= "string" then harness_picker(s, "launch"); return end
+	if default == "terminal" then launch_plan(s, default, true); return end
+	if string.sub(default, 1, 7) == "custom:" then
+		local c = custom_for_harness(s, default)
+		if not c or type(c.command) ~= "string" or trim_text(c.command) == "" then
+			s.default_unavailable = "That custom command is missing. Choose another or add it in Settings → Custom commands."
+			toast(s, "error", "Custom command isn't set", "Add it in Settings → Custom commands.")
+			harness_picker(s, "launch")
+			return
+		end
+	end
 	launch_plan(s, default, true)
 end
 local function new_chat(s: any, key: string?, choose: boolean)
@@ -1692,7 +1800,7 @@ local MENU_META: {[string]: any} = {
 	["new-chat"] = {label = "New chat", icon = "pen", hint = {if tern.runtime.os == "macos" then "shift" else "ctrl", if tern.runtime.os == "macos" then "cmd" else "alt", "n"}},
 	["search-options"] = {label = "Search options…", icon = "sliders", hint = {"shift", "f10"}},
 	["panel-options"] = {label = "Panel options…", icon = "sliders"},
-	["new-chat-with…"] = {label = "New chat with…", icon = "sparkle", hint = if tern.runtime.os == "macos" then {"alt", "shift", "cmd", "n"} else {"ctrl", "alt", "shift", "n"}},
+	["new-chat-with…"] = {label = "New chat with…", icon = "sparkle", hint = if tern.runtime.os == "macos" then {"alt", "cmd", "m"} else {"ctrl", "alt", "m"}},
 	["new-chat-anywhere"] = {label = "New chat on a host or folder…", icon = "server"},
 	["open-chats"] = {label = "Open chats…", icon = "activity", hint = if tern.runtime.os == "macos" then {"alt", "cmd", "o"} else {"ctrl", "alt", "o"}},
 	["edit-project…"] = {label = "Edit project…", icon = "sliders"},
@@ -1877,7 +1985,7 @@ end
 
 -- Actions ------------------------------------------------------------------------------------
 
-local SETTINGS = {"default", "new-chat-placement", "icons", "resume-placement", "archived", "ignored", "refresh", "update-auto", "update-auto-install", "update-check", "update-install", "update-copy", "shortcut-projects", "shortcut-search", "shortcut-settings", "shortcut-new-chat", "shortcut-new-chat-with", "shortcut-open-chats", "shortcut-next-open-chat", "shortcut-prev-open-chat", "keyboard", "keyconfig"}
+local SETTINGS = {"default", "custom-commands", "new-chat-placement", "icons", "resume-placement", "archived", "ignored", "refresh", "update-auto", "update-auto-install", "update-check", "update-install", "update-copy", "shortcut-projects", "shortcut-search", "shortcut-settings", "shortcut-new-chat", "shortcut-new-chat-with", "shortcut-open-chats", "shortcut-next-open-chat", "shortcut-prev-open-chat", "keyboard", "keyconfig"}
 local function update_busy(snapshot: any): boolean
 	return snapshot.status == "checking" or snapshot.status == "installing"
 end
@@ -1921,6 +2029,12 @@ local function picker_action(s: any, act: string?)
 	local p = s.picker
 	if not p or not act then return end
 	if act == "close" then
+		if p.kind == "custom-command" and p.data and not s.busy then
+			local back = p.data.return_to
+			if back == "default" then harness_picker(s, "default"); return
+			elseif back == "launch" then harness_picker(s, "launch"); return
+			elseif back == "custom-commands" then custom_commands_picker(s); return end
+		end
 		if (p.kind == "remote-folder-host" or p.kind == "remote-folder-path") and p.data and p.data.launch ~= nil then
 			open_new_chat_picker(s, p.data.launch == true, p.data.suggested)
 			return
@@ -1950,6 +2064,10 @@ local function picker_action(s: any, act: string?)
 	end
 	local it = picker.selected_item(p)
 	if p.kind == "harness" then
+		if it and it.id == "add-custom" and (act == "choose" or act == "choose-default") then
+			custom_command_picker(s, "launch", nil, act == "choose-default")
+			return
+		end
 		if (act == "choose" or act == "choose-default") and it and not it.disabled and p.state == "ready" then
 			if act == "choose-default" then
 				mutate(s, {op = "settings-update", default_harness = it.id}, function()
@@ -1967,9 +2085,68 @@ local function picker_action(s: any, act: string?)
 		end
 	elseif p.kind == "default-harness" then
 		if act == "choose" and it and not it.disabled and p.state == "ready" then
+			if it.id == "add-custom" then custom_command_picker(s, "default", nil, true); return end
 			if table.find(p.current, it.id) then cancel_flow(s); return end
 			local value = if it.id == "ask" then NULL else it.id
 			mutate(s, {op = "settings-update", default_harness = value}, function() s.picker = nil; toast(s, "success", if it.id == "ask" then "New chat will ask for a harness" else "New chat uses " .. it.label) end)
+		end
+	elseif p.kind == "custom-commands" then
+		if act == "choose" and it then
+			if it.id == "add" then custom_command_picker(s, "custom-commands", nil, false)
+			else custom_command_picker(s, "custom-commands", it.id, false) end
+		end
+	elseif p.kind == "custom-command" then
+		if act == "save" then
+			local text = trim_text(p.query and p.query.text or "")
+			if text == "" then
+				p.state = "error"; p.message = "Enter a command, for example omp-astra."; s.cx:render(); return
+			elseif #text > 4096 then
+				p.state = "error"; p.message = "Command is too long."; s.cx:render(); return
+			elseif string.find(text, "[%z\r\n]") then
+				p.state = "error"; p.message = "Command must be one line without control characters."; s.cx:render(); return
+			end
+			local commands = {}
+			for _, c in custom_commands(s) do table.insert(commands, {id = c.id, name = c.name, command = c.command}) end
+			local name = custom_command_name(text)
+			local id = p.data and p.data.edit_id
+			local index = nil
+			if id then for i, c in commands do if c.id == id then index = i end end end
+			if index then commands[index] = {id = id, name = name, command = text}
+			else
+				id = custom_command_id(commands, name)
+				table.insert(commands, {id = id, name = name, command = text})
+			end
+			local make_default = p.data and p.data.make_default == true
+			local payload = {op = "settings-update", custom_commands = (tern.json :: any).array(commands)}
+			if make_default then payload.default_harness = "custom:" .. id end
+			local return_to = p.data and p.data.return_to
+			mutate(s, payload, function()
+				s.settings.custom_commands = commands
+				if make_default then s.settings.default_harness = "custom:" .. id end
+				if return_to == "launch" then harness_picker(s, "launch")
+				elseif return_to == "custom-commands" then custom_commands_picker(s)
+				elseif return_to == "default" and not make_default then harness_picker(s, "default")
+				else s.picker = nil end
+				toast(s, "success", if index then "Saved " .. name else "Added " .. name, text)
+			end)
+		elseif act == "remove" then
+			local id = p.data and p.data.edit_id
+			if not id then return end
+			local commands = {}
+			for _, c in custom_commands(s) do if c.id ~= id then table.insert(commands, {id = c.id, name = c.name, command = c.command}) end end
+			local was_default = s.settings.default_harness == "custom:" .. id
+			local payload = {op = "settings-update", custom_commands = (tern.json :: any).array(commands)}
+			if was_default then payload.default_harness = NULL end
+			local return_to = p.data and p.data.return_to
+			mutate(s, payload, function()
+				s.settings.custom_commands = commands
+				if was_default then s.settings.default_harness = nil end
+				if return_to == "custom-commands" then custom_commands_picker(s)
+				elseif return_to == "default" then harness_picker(s, "default")
+				elseif return_to == "launch" then harness_picker(s, "launch")
+				else s.picker = nil end
+				toast(s, "success", "Removed custom command")
+			end)
 		end
 	elseif p.kind == "move" then
 		if act == "choose" and it then
@@ -2420,6 +2597,7 @@ action = function(s: any, act: string, value: string?)
 	elseif act == "actions" then open_menu(s, if value then fmt.unpct(value) else nil)
 	elseif act == "new-chat" or act == "new-chat-with…" then new_chat(s, if value then fmt.unpct(value) else nil, act == "new-chat-with…")
 	elseif act == "default-picker" then s.settings_focus = "default"; harness_picker(s, "default")
+	elseif act == "custom-commands" then s.settings_focus = "custom-commands"; custom_commands_picker(s)
 	elseif PLACEMENT_KEYS[act] then
 		s.settings_focus = act
 		local placement = chat_placement(act)
@@ -2488,6 +2666,7 @@ local function settings_key(s: any, k: Key): boolean
 	if f == "update-auto-install" and (name == "left" or name == "right") then action(s, "update-auto-install", if name == "left" then "on" else "off"); return true end
 	if (name == "enter" or name == "space") and f then
 		if f == "default" then action(s, "default-picker", nil)
+		elseif f == "custom-commands" then action(s, "custom-commands", nil)
 		elseif PLACEMENT_KEYS[f] then action(s, f, nil)
 		elseif f == "icons" then action(s, "icon-style", nil)
 		elseif f == "archived" then action(s, "archived", nil)
@@ -2928,7 +3107,15 @@ end
 local function settings_view(s: any): any
 	local f = s.settings_focus
 	local default = s.settings.default_harness
-	local harness = if type(default) == "string" then fmt.agent_label(default) else "Ask every time"
+	local harness = if type(default) == "string" then harness_label(s, default) else "Ask every time"
+	local custom_list = custom_commands(s)
+	local default_desc = "Used when you start a new chat."
+	if type(default) == "string" and string.sub(default, 1, 7) == "custom:" then
+		local c = custom_for_harness(s, default)
+		if c and type(c.command) == "string" then default_desc = "Runs " .. c.command .. " for each new chat." end
+	elseif default == "terminal" then
+		default_desc = "Opens a shell in the folder; pick your own agent or profile."
+	end
 	local index_desc = if s.indexing then "Indexing chat history…" elseif s.indexed_at then "Updated " .. fmt.ago(s.indexed_at * 1000) .. " · every 2 min" else "Updated automatically · every 2 min"
 	local archived = s.archived_total
 	local mod = if tern.runtime.os == "macos" then "cmd" else "ctrl"
@@ -2958,7 +3145,7 @@ local function settings_view(s: any): any
 		{"Preview chat (Projects)", {"space"}},
 		{"Actions / search or panel options", {"shift", "f10"}},
 		{"New chat", if tern.runtime.os == "macos" then {"shift", "cmd", "n"} else {"ctrl", "alt", "n"}},
-		{"New chat with…", if tern.runtime.os == "macos" then {"alt", "shift", "cmd", "n"} else {"ctrl", "alt", "shift", "n"}},
+		{"New chat with…", if tern.runtime.os == "macos" then {"alt", "cmd", "m"} else {"ctrl", "alt", "m"}},
 		{"Open chats…", if tern.runtime.os == "macos" then {"alt", "cmd", "o"} else {"ctrl", "alt", "o"}},
 		{"Next / previous open chat", if tern.runtime.os == "macos" then {"ctrl", "alt", "cmd", "] / ["} else {"ctrl", "alt", "shift", "] / ["}},
 		{"Copy resume command", {"ctrl", "y"}},
@@ -2972,8 +3159,12 @@ local function settings_view(s: any): any
 	return ui.el("div", {key = "settings", class = "tp-settings"}, {
 		ui.el("div", {class = "tp-sec-t", text = "New chats"}),
 		ui.el("div", {class = "tp-card"}, {
-			setting_row("default", f == "default", "Default harness", "Used when you start a new chat.",
-				c.button(harness, "default-picker", {size = "sm", trailing = "chev", icon = if type(default) == "string" then fmt.agent_icon(default) else nil, focused = f == "default"})),
+			setting_row("default", f == "default", "Default harness", default_desc,
+				c.button(harness, "default-picker", {size = "sm", trailing = "chev", icon = if type(default) == "string" then harness_icon(s, default) else nil, focused = f == "default"})),
+			setting_row("custom-commands", f == "custom-commands", "Custom commands",
+				if #custom_list > 0 then fmt.plural(#custom_list, "command") .. " available in New chat with… and Default harness."
+				else "Add named commands like omp-astra. They appear in New chat with… and can be the default.",
+				c.button(if #custom_list > 0 then "Manage" else "Add…", "custom-commands", {size = "sm", icon = "plus", focused = f == "custom-commands"})),
 			setting_row("new-chat-placement", f == "new-chat-placement", "Open new chats in", "Used by New chat and New chat with…",
 				c.button(PLACEMENT_LABELS[chat_placement("new-chat-placement")], "new-chat-placement", {size = "sm", trailing = "chev", focused = f == "new-chat-placement"})),
 		}),
@@ -3321,7 +3512,7 @@ local panel: BlockDef<any> = {
 			return true
 		end
 		if name == "r" and k.ctrl then refresh(s); return true end
-		if name == "n" and k.alt and (k.meta or k.ctrl) then new_chat(s, nil, true); return true end
+		if name == "m" and k.alt and (k.meta or k.ctrl) then new_chat(s, nil, true); return true end
 		if name == "n" and (k.meta or (k.ctrl and tern.runtime.os ~= "macos")) then new_chat(s, nil, false); return true end
 		if name == "/" and s.mode ~= "search" then change_mode(s, "search"); return true end
 		if name == "escape" and s.mode ~= "search" then

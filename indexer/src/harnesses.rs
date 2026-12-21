@@ -224,36 +224,9 @@ pub fn list(home: &Path) -> Result<Value> {
 /// zero is always Primary. Missing extras are explicit warnings, never silently
 /// omitted; callers must confirm any warnings before executing the plan.
 pub fn launch(db_path: &Path, home: &Path, harness: &str, folders: &[String]) -> Result<Value> {
-    let primary = folders
-        .first()
-        .context("Choose a primary source folder before starting a new chat")?;
-    for folder in folders {
-        safe_text(folder, "Source folder")?;
-        if !Path::new(folder).is_absolute() {
-            bail!("Source folder must be an absolute path: {folder}");
-        }
-    }
-    let cwd = readable_directory(primary)
-        .with_context(|| format!("Primary source folder is missing or unreadable: {primary}"))?;
-    let cwd = path_text(&cwd)?.to_owned();
-    safe_text(&cwd, "Primary source folder")?;
+    let (cwd, extras, mut warnings) = prepare_folders(folders)?;
     let executable = discover(home, harness)?
         .with_context(|| format!("{} CLI is not installed", label(harness)))?;
-    let mut warnings = Vec::new();
-    let mut extras = Vec::new();
-    let mut seen = HashSet::from([cwd.clone()]);
-    for folder in &folders[1..] {
-        match readable_directory(folder) {
-            Ok(path) => {
-                let normalized = path_text(&path)?.to_owned();
-                safe_text(&normalized, "Additional source folder")?;
-                if seen.insert(normalized.clone()) {
-                    extras.push(normalized);
-                }
-            }
-            Err(error) => warnings.push(format!("Additional source folder was not added because it is missing or unreadable: {folder} ({error})")),
-        }
-    }
     let mut argv = vec![path_text(&executable.path)?.to_owned()];
     match harness {
         "omp" => {
@@ -307,6 +280,92 @@ pub fn launch(db_path: &Path, home: &Path, harness: &str, folders: &[String]) ->
         "warnings": warnings, "manual_commands": manual_commands}))
 }
 
+fn prepare_folders(folders: &[String]) -> Result<(String, Vec<String>, Vec<String>)> {
+    let primary = folders
+        .first()
+        .context("Choose a primary source folder before starting a new chat")?;
+    for folder in folders {
+        safe_text(folder, "Source folder")?;
+        if !Path::new(folder).is_absolute() {
+            bail!("Source folder must be an absolute path: {folder}");
+        }
+    }
+    let cwd = readable_directory(primary)
+        .with_context(|| format!("Primary source folder is missing or unreadable: {primary}"))?;
+    let cwd = path_text(&cwd)?.to_owned();
+    safe_text(&cwd, "Primary source folder")?;
+    let mut warnings = Vec::new();
+    let mut extras = Vec::new();
+    let mut seen = HashSet::from([cwd.clone()]);
+    for folder in &folders[1..] {
+        match readable_directory(folder) {
+            Ok(path) => {
+                let normalized = path_text(&path)?.to_owned();
+                safe_text(&normalized, "Additional source folder")?;
+                if seen.insert(normalized.clone()) {
+                    extras.push(normalized);
+                }
+            }
+            Err(error) => warnings.push(format!("Additional source folder was not added because it is missing or unreadable: {folder} ({error})")),
+        }
+    }
+    Ok((cwd, extras, warnings))
+}
+
+fn custom_command_text(command: &str) -> Result<&str> {
+    let command = command.trim();
+    if command.is_empty() {
+        bail!("Custom command must not be empty");
+    }
+    if command.len() > 4096 {
+        bail!("Custom command is too long");
+    }
+    if command.contains(['\0', '\n', '\r']) {
+        bail!("Custom command must not contain NUL/newline characters");
+    }
+    Ok(command)
+}
+
+/// Run a user-configured command in the primary project folder. Unlike built-in
+/// harnesses, the command is not probed or rewritten: wrappers and shell aliases
+/// such as `omp-astra` own their own flags and profiles.
+pub fn custom_launch(command: &str, folders: &[String]) -> Result<Value> {
+    let (cwd, extras, mut warnings) = prepare_folders(folders)?;
+    let command = custom_command_text(command)?.to_owned();
+    if !extras.is_empty() {
+        for folder in extras {
+            warnings.push(format!("Additional source folder was not added: {folder}"));
+        }
+        warnings.push("Custom command will open the primary folder only. Additional folders were not added; custom commands run in the primary folder only.".to_owned());
+    }
+    Ok(json!({
+        "cwd": cwd,
+        "argv": [],
+        "command": command,
+        "warnings": warnings,
+        "manual_commands": []
+    }))
+}
+
+/// Open a plain interactive shell in the primary folder. Useful when the user
+/// picks an agent/profile themselves instead of launching a known harness.
+pub fn terminal_launch(_home: &Path, folders: &[String]) -> Result<Value> {
+    let (cwd, extras, mut warnings) = prepare_folders(folders)?;
+    if !extras.is_empty() {
+        for folder in extras {
+            warnings.push(format!("Additional source folder was not added: {folder}"));
+        }
+        warnings.push("Terminal will open the primary folder only. Additional folders were not added; terminals run in the primary folder only.".to_owned());
+    }
+    Ok(json!({
+        "cwd": cwd,
+        "argv": [],
+        "command": "",
+        "warnings": warnings,
+        "manual_commands": []
+    }))
+}
+
 /// Fresh chat on a remote host: the ssh wrapper cds into the remote folder and
 /// starts the harness there. No local CLI discovery: the remote machine owns it.
 pub fn remote_launch(home: &Path, harness: &str, host: &str, path: &str) -> Result<Value> {
@@ -321,7 +380,48 @@ pub fn remote_launch(home: &Path, harness: &str, host: &str, path: &str) -> Resu
     };
     crate::remote::validate_host(host)?;
     let path = crate::library::remote_path(path)?;
-    let script = format!("cd {} && {binary}", crate::text::shell_join(&[path.clone()]));
+    let script = format!("cd {} && {binary}", crate::text::shell_join(std::slice::from_ref(&path)));
+    let command = crate::remote::ssh_command(host, &script, true)?;
+    let cwd = path_text(home)?.to_owned();
+    Ok(json!({
+        "cwd": cwd,
+        "command": command,
+        "argv": [],
+        "warnings": [],
+        "manual_commands": [],
+        "host": host,
+        "path": path
+    }))
+}
+
+/// Open an interactive shell on a remote host in the remote folder.
+pub fn remote_terminal_launch(home: &Path, host: &str, path: &str) -> Result<Value> {
+    crate::remote::validate_host(host)?;
+    let path = crate::library::remote_path(path)?;
+    let script = format!(
+        "cd {} && exec \"${{SHELL:-/bin/sh}}\" -l",
+        crate::text::shell_join(std::slice::from_ref(&path))
+    );
+    let command = crate::remote::ssh_command(host, &script, true)?;
+    let cwd = path_text(home)?.to_owned();
+    Ok(json!({
+        "cwd": cwd,
+        "command": command,
+        "argv": [],
+        "warnings": [],
+        "manual_commands": [],
+        "host": host,
+        "path": path
+    }))
+}
+
+/// Run a custom command on a remote host through the same ssh -t wrapper as a
+/// built-in remote launch.
+pub fn remote_custom_launch(home: &Path, command: &str, host: &str, path: &str) -> Result<Value> {
+    let command = custom_command_text(command)?;
+    crate::remote::validate_host(host)?;
+    let path = crate::library::remote_path(path)?;
+    let script = format!("cd {} && {command}", crate::text::shell_join(std::slice::from_ref(&path)));
     let command = crate::remote::ssh_command(host, &script, true)?;
     let cwd = path_text(home)?.to_owned();
     Ok(json!({
@@ -803,5 +903,56 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("missing-primary"));
+    }
+
+    #[test]
+    fn custom_command_launch_uses_primary_folder_and_warns_for_extras() {
+        let data = tempfile::tempdir().unwrap();
+        let primary = data.path().join("primary");
+        let extra = data.path().join("extra");
+        let missing = data.path().join("missing");
+        fs::create_dir_all(&primary).unwrap();
+        fs::create_dir_all(&extra).unwrap();
+        let plan = custom_launch(
+            "  omp-astra --profile work  ",
+            &[
+                primary.to_str().unwrap().to_owned(),
+                extra.to_str().unwrap().to_owned(),
+                missing.to_str().unwrap().to_owned(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(plan["command"], "omp-astra --profile work");
+        assert_eq!(plan["cwd"], path_text(&readable_directory(primary.to_str().unwrap()).unwrap()).unwrap());
+        assert_eq!(plan["argv"], json!([]));
+        let warnings = plan["warnings"].as_array().unwrap();
+        assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("Additional source folder was not added: ")));
+        assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("Custom command will open the primary folder only.")));
+        assert!(custom_launch("", &[primary.to_str().unwrap().to_owned()]).is_err());
+        assert!(custom_launch("omp-astra\nwhoami", &[primary.to_str().unwrap().to_owned()]).is_err());
+    }
+
+    #[test]
+    fn terminal_launch_opens_a_shell_in_the_primary_folder() {
+        let data = tempfile::tempdir().unwrap();
+        let primary = data.path().join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        let plan = terminal_launch(data.path(), &[primary.to_str().unwrap().to_owned()]).unwrap();
+        assert_eq!(plan["cwd"], path_text(&readable_directory(primary.to_str().unwrap()).unwrap()).unwrap());
+        assert_eq!(plan["command"], "");
+        assert_eq!(plan["warnings"], json!([]));
+    }
+
+    #[test]
+    fn remote_custom_and_terminal_launches_wrap_ssh() {
+        let home = Path::new("/tmp");
+        let custom = remote_custom_launch(home, "omp-astra --profile work", "alice@build:2222", "/srv/app").unwrap();
+        let command = custom["command"].as_str().unwrap();
+        assert!(command.starts_with("ssh -t -p 2222 alice@build "), "{command}");
+        assert!(command.contains("cd /srv/app && omp-astra --profile work"), "{command}");
+        assert!(remote_custom_launch(home, "omp-astra\nwhoami", "alice@build", "/srv/app").is_err());
+        let terminal = remote_terminal_launch(home, "alice@build", "/srv/app").unwrap();
+        let command = terminal["command"].as_str().unwrap();
+        assert!(command.contains("cd /srv/app && exec \"${SHELL:-/bin/sh}\" -l"), "{command}");
     }
 }

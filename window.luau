@@ -158,7 +158,8 @@ tern.command({
 })
 
 -- Global New chat: opens the place picker even when the sidebar is hidden.
--- Tern's preset owns Cmd+N (New window), so the default chords are ⇧⌘N / ⌥⌘N on macOS.
+-- Tern's preset owns Cmd+N (New window) and ⌥⌘N (New note), so the default
+-- chords are ⇧⌘N for New chat and ⌥⌘M for the one-off harness picker on macOS.
 tern.command({
 	id = "new-chat",
 	title = "Projects: New chat",
@@ -173,7 +174,7 @@ tern.command({
 	id = "new-chat-with",
 	title = "Projects: New chat with…",
 	icon = "sparkle",
-	keys = { if tern.runtime.os == "macos" then "alt+shift+cmd+n" else "ctrl+alt+shift+n" },
+	keys = { if tern.runtime.os == "macos" then "alt+cmd+m" else "ctrl+alt+m" },
 	run = function(cx)
 		migrate_keybinds(cx)
 		panel_event(cx, "new-chat-launcher", tern.json.encode({ choose = true, cwd = focused_cwd(cx) }))
@@ -268,7 +269,7 @@ tern.route.link(function(link: any, cx: SessionContext)
 		or (placement ~= "tab" and placement ~= "right" and placement ~= "down" and placement ~= "window") then
 		return { handled = true }
 	end
-	if type(cwd) ~= "string" or type(cmd) ~= "string" or cwd == "" or cmd == "" or string.find(cwd, "[%z\r\n]") or string.find(cmd, "[%z\r\n]") then
+	if type(cwd) ~= "string" or type(cmd) ~= "string" or cwd == "" or string.find(cwd, "[%z\r\n]") or string.find(cmd, "[%z\r\n]") then
 		cx:toast("error", "Invalid chat launch", "The working directory or command is missing or invalid.")
 		return { handled = true }
 	end
@@ -282,8 +283,13 @@ tern.route.link(function(link: any, cx: SessionContext)
 	if placement == "window" then
 		-- Use the desktop window's environment, not the daemon's. Tern may keep
 		-- this process alive until the new window closes, so do not set a timeout.
+		local argv = {updates.tern_executable()}
+		if cmd ~= "" then
+			table.insert(argv, "-e")
+			table.insert(argv, cmd)
+		end
 		local ok, err = pcall(function()
-			tern.process.run({updates.tern_executable(), "-e", cmd}, {cwd = cwd}, function(result, win)
+			tern.process.run(argv, {cwd = cwd}, function(result, win)
 				if win and result.status ~= 0 then
 					win:toast("error", "Could not open chat window", if result.stderr ~= "" then result.stderr else "Tern exited with status " .. tostring(result.status))
 				end
@@ -293,6 +299,8 @@ tern.route.link(function(link: any, cx: SessionContext)
 		return { handled = true }
 	end
 	local ok, pane = pcall(function()
+		local opts: any = { cwd = cwd }
+		if cmd ~= "" then opts.command = cmd end
 		if placement == "right" or placement == "down" then
 			local target = origin.pane
 			for _, sibling in cx.session:panes() do
@@ -301,9 +309,9 @@ tern.route.link(function(link: any, cx: SessionContext)
 					break
 				end
 			end
-			return cx.layout:split(target, placement, { cwd = cwd, command = cmd })
+			return cx.layout:split(target, placement, opts)
 		end
-		return cx.layout:new_tab({ cwd = cwd, command = cmd })
+		return cx.layout:new_tab(opts)
 	end)
 	if not ok or pane == nil then
 		local destination = if placement == "tab" then "tab" else "split"

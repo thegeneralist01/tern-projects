@@ -354,12 +354,12 @@ fn run_library(db_path: &Path, home: &Path) -> Result<serde_json::Value> {
             library::Library::open(db_path)?.update_chat(&uid, pinned, archived, assignment)
         }
         Request::Archived { limit, offset } => sessions::archived(db_path, &home_str, limit, offset),
-        Request::SettingsUpdate { default_harness, icon_style } => {
-            library::Library::open(db_path)?.update_settings(default_harness, icon_style)
+        Request::SettingsUpdate { default_harness, icon_style, custom_commands } => {
+            library::Library::open(db_path)?.update_settings(default_harness, icon_style, custom_commands)
         }
         Request::Folders { path, cwd, offset, limit } => library::folders(&path, &cwd, home, offset, limit),
         Request::Harnesses => harnesses::list(home),
-        Request::LaunchPlan { harness, project_id, cwd, primary } => {
+        Request::LaunchPlan { harness, project_id, cwd, primary, custom_command } => {
             let folders = match (project_id, cwd) {
                 (Some(id), None) => {
                     let project = library::Library::open(db_path)?.project(&id)?;
@@ -386,7 +386,14 @@ fn run_library(db_path: &Path, home: &Path) -> Result<serde_json::Value> {
                 (None, Some(cwd)) => vec![library::expand(&cwd, &cwd, home)?.to_string_lossy().into_owned()],
                 _ => anyhow::bail!("launch-plan requires exactly one of project_id or cwd"),
             };
-            harnesses::launch(db_path, home, &harness, &folders)
+            if harness == "terminal" {
+                harnesses::terminal_launch(home, &folders)
+            } else if harness == "custom" {
+                let command = custom_command.as_deref().context("Custom command is missing")?;
+                harnesses::custom_launch(command, &folders)
+            } else {
+                harnesses::launch(db_path, home, &harness, &folders)
+            }
         }
         Request::DeletePreview { uid } => delete::preview(db_path, home, &uid),
         Request::Delete { uid, expected_source, expected_version } => {
@@ -402,7 +409,16 @@ fn run_library(db_path: &Path, home: &Path) -> Result<serde_json::Value> {
         Request::RemoteStatus => remote::status(db_path),
         Request::RemoteForget { host } => remote::forget(db_path, &host),
         Request::RemoteFolders { host } => remote::folders(db_path, &host),
-        Request::RemoteLaunch { harness, host, path } => harnesses::remote_launch(home, &harness, &host, &path),
+        Request::RemoteLaunch { harness, host, path, custom_command } => {
+            if harness == "terminal" {
+                harnesses::remote_terminal_launch(home, &host, &path)
+            } else if harness == "custom" {
+                let command = custom_command.as_deref().context("Custom command is missing")?;
+                harnesses::remote_custom_launch(home, command, &host, &path)
+            } else {
+                harnesses::remote_launch(home, &harness, &host, &path)
+            }
+        }
     }
 }
 

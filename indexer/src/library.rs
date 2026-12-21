@@ -43,6 +43,8 @@ pub enum Request {
         #[serde(default)]
         default_harness: Patch<Value>,
         icon_style: Option<String>,
+        #[serde(default)]
+        custom_commands: Patch<Value>,
     },
     Folders {
         path: String,
@@ -60,7 +62,13 @@ pub enum Request {
     RemoteStatus,
     RemoteForget { host: String },
     RemoteFolders { host: String },
-    RemoteLaunch { harness: String, host: String, path: String },
+    RemoteLaunch {
+        harness: String,
+        host: String,
+        path: String,
+        #[serde(default)]
+        custom_command: Option<String>,
+    },
     LaunchPlan {
         harness: String,
         project_id: Option<String>,
@@ -68,6 +76,8 @@ pub enum Request {
         /// Local folder of a hybrid project to use as the primary folder.
         #[serde(default)]
         primary: Option<String>,
+        #[serde(default)]
+        custom_command: Option<String>,
     },
     DeletePreview {
         uid: String,
@@ -285,14 +295,20 @@ impl Library {
             raw.map(|s| serde_json::from_str(&s).context("malformed library setting"))
                 .transpose()
         };
-        let default = get("default_harness")?.unwrap_or(Value::Null);
-        validate_harness(&default)?;
+        let commands = normalize_custom_commands(&get("custom_commands")?.unwrap_or(json!([])))?;
+        let mut default = get("default_harness")?.unwrap_or(Value::Null);
+        if let Some(id) = default.as_str().and_then(|s| s.strip_prefix("custom:")) {
+            if !commands.iter().any(|c| c.id == id) {
+                default = Value::Null;
+            }
+        }
+        validate_harness(&default, &commands)?;
         let style = get("icon_style")?.unwrap_or(json!("color"));
         anyhow::ensure!(
             style == "color" || style == "monochrome",
             "malformed icon_style setting"
         );
-        Ok(json!({"default_harness":default,"icon_style":style}))
+        Ok(json!({"default_harness":default,"icon_style":style,"custom_commands":custom_commands_json(&commands)}))
     }
     pub fn save_project(
         &mut self,
@@ -484,10 +500,18 @@ impl Library {
         &mut self,
         default: Patch<Value>,
         style: Option<String>,
+        custom_commands: Patch<Value>,
     ) -> Result<Value> {
-        if let Patch::Present(v) = &default {
-            validate_harness(v)?;
-        }
+        let current = self.settings()?;
+        let commands = match &custom_commands {
+            Patch::Present(v) => normalize_custom_commands(v)?,
+            Patch::Missing => normalize_custom_commands(&current["custom_commands"])?,
+        };
+        let next_default = match &default {
+            Patch::Present(v) => v.clone(),
+            Patch::Missing => current["default_harness"].clone(),
+        };
+        validate_harness(&next_default, &commands)?;
         if let Some(style) = &style {
             anyhow::ensure!(
                 style == "color" || style == "monochrome",
@@ -500,6 +524,9 @@ impl Library {
         }
         if let Some(style) = style {
             tx.execute("INSERT INTO settings(key,value) VALUES('icon_style',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [json!(style).to_string()])?;
+        }
+        if let Patch::Present(_) = custom_commands {
+            tx.execute("INSERT INTO settings(key,value) VALUES('custom_commands',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [custom_commands_json(&commands).to_string()])?;
         }
         tx.commit()?;
         Ok(json!({"settings":self.settings()?}))
@@ -629,15 +656,76 @@ fn validate_schema(conn: &Connection) -> Result<()> {
     );
     Ok(())
 }
-fn validate_harness(v: &Value) -> Result<()> {
-    anyhow::ensure!(
-        v.is_null()
-            || v.as_str().is_some_and(
-                |s| ["omp", "claude", "codex", "pi", "opencode", "cursor"].contains(&s)
-            ),
-        "invalid default harness"
-    );
-    Ok(())
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CustomCommand {
+    id: String,
+    name: String,
+    command: String,
+}
+fn validate_harness(v: &Value, commands: &[CustomCommand]) -> Result<()> {
+    if v.is_null() {
+        return Ok(());
+    }
+    let Some(value) = v.as_str() else {
+        bail!("invalid default harness");
+    };
+    if ["omp", "claude", "codex", "pi", "opencode", "cursor", "terminal"].contains(&value) {
+        return Ok(());
+    }
+    if let Some(id) = value.strip_prefix("custom:") {
+        anyhow::ensure!(
+            commands.iter().any(|c| c.id == id),
+            "Custom command not found: {id}"
+        );
+        return Ok(());
+    }
+    bail!("invalid default harness")
+}
+fn normalize_custom_commands(v: &Value) -> Result<Vec<CustomCommand>> {
+    let items = v.as_array().context("invalid custom commands")?;
+    anyhow::ensure!(items.len() <= 50, "Too many custom commands");
+    let mut out = Vec::new();
+    let mut ids = HashSet::new();
+    for item in items {
+        let id = item
+            .get("id")
+            .and_then(Value::as_str)
+            .context("Custom command is missing an id")?;
+        anyhow::ensure!(
+            !id.is_empty()
+                && id.len() <= 64
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')),
+            "Custom command id is invalid"
+        );
+        anyhow::ensure!(ids.insert(id.to_owned()), "Duplicate custom command id: {id}");
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .context("Custom command is missing a name")?
+            .trim();
+        anyhow::ensure!(
+            !name.is_empty() && name.len() <= 120 && !name.contains(['\0', '\n', '\r']),
+            "Custom command name is invalid"
+        );
+        let command = item
+            .get("command")
+            .and_then(Value::as_str)
+            .context("Custom command is missing a command")?
+            .trim();
+        anyhow::ensure!(
+            !command.is_empty() && command.len() <= 4096 && !command.contains(['\0', '\n', '\r']),
+            "Custom command is invalid"
+        );
+        out.push(CustomCommand {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            command: command.to_owned(),
+        });
+    }
+    Ok(out)
+}
+fn custom_commands_json(commands: &[CustomCommand]) -> Value {
+    serde_json::to_value(commands).unwrap_or_else(|_| json!([]))
 }
 pub fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();

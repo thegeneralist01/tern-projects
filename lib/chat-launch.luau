@@ -25,8 +25,12 @@ function launch.open(pane: number, cwd: string, command: string, placement: Plac
 		if not alive() then return end
 		local session_id = string.format("%.0f", session)
 		local argv = if placement ~= "tab"
-			then {bin, "split", session_id .. "/" .. string.format("%.0f", target), placement, "--window", window, "--cwd", cwd, "--json", "--", cmd}
-			else {bin, "new", "tab", session_id, "--window", window, "--cwd", cwd, "--json", "--", cmd}
+			then {bin, "split", session_id .. "/" .. string.format("%.0f", target), placement, "--window", window, "--cwd", cwd, "--json"}
+			else {bin, "new", "tab", session_id, "--window", window, "--cwd", cwd, "--json"}
+		if cmd ~= "" then
+			table.insert(argv, "--")
+			table.insert(argv, cmd)
+		end
 		run(argv, function(result)
 			local ok, created = pcall(tern.json.decode, result.stdout)
 			-- Success may already have created a pane: never fall back and duplicate it.

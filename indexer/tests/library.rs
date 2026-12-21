@@ -502,6 +502,63 @@ fn legacy_library_migration_preserves_projects_annotations_and_settings() {
 }
 
 #[test]
+fn custom_commands_round_trip_and_validate() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let db = temp.path().join("index.sqlite");
+    let saved = library(
+        &db,
+        &home,
+        json!({
+            "op":"settings-update",
+            "default_harness":"custom:omp-astra",
+            "custom_commands":[{"id":"omp-astra","name":"omp-astra","command":"omp-astra --profile work"}]
+        }),
+    );
+    assert_eq!(saved["settings"]["default_harness"], "custom:omp-astra");
+    assert_eq!(saved["settings"]["custom_commands"][0]["command"], "omp-astra --profile work");
+    let reread = library(
+        &db,
+        &home,
+        json!({"op":"settings-update","icon_style":"color"}),
+    );
+    assert_eq!(reread["settings"]["default_harness"], "custom:omp-astra");
+    assert_eq!(reread["settings"]["custom_commands"][0]["name"], "omp-astra");
+    assert!(fails(
+        &db,
+        &home,
+        json!({"op":"settings-update","default_harness":"custom:missing"})
+    )
+    .contains("Custom command not found"));
+    assert!(fails(
+        &db,
+        &home,
+        json!({"op":"settings-update","custom_commands":[{"id":"bad id","name":"x","command":"y"}]})
+    )
+    .contains("Custom command id is invalid"));
+    assert!(fails(
+        &db,
+        &home,
+        json!({"op":"settings-update","custom_commands":[{"id":"x","name":"x","command":"bad\ncmd"}]})
+    )
+    .contains("Custom command is invalid"));
+    let terminal = library(
+        &db,
+        &home,
+        json!({"op":"settings-update","default_harness":"terminal"}),
+    );
+    assert_eq!(terminal["settings"]["default_harness"], "terminal");
+    let cleared = library(
+        &db,
+        &home,
+        json!({"op":"settings-update","default_harness":null,"custom_commands":[]}),
+    );
+    assert!(cleared["settings"]["default_harness"].is_null());
+    assert!(cleared["settings"]["custom_commands"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn malformed_legacy_library_is_not_migrated_or_overwritten() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");

@@ -74,6 +74,10 @@ tern plugin install github.com/thegeneralist01/tern-projects --force
 </p>
 
 <p align="center">
+  <img src="docs/showcase/custom-profiles-flow.png" alt="Custom profiles — add commands, choose a default, pick a profile on the fly" width="100%">
+</p>
+
+<p align="center">
   <img src="docs/showcase/remote-hosts.png" alt="Remote hosts — SSH config, Tailscale, or any destination you type" width="100%">
 </p>
 
@@ -108,6 +112,7 @@ Standalone agent apps such as **T3 Code** give one agent a polished home in one 
 - 🔀 **Pull requests in the sidebar** — With the [GitHub CLI](https://cli.github.com) (`gh`) installed and signed in, chats show their branch's PR state (`#123 ✓`, `✗`, `◔`, `draft`, `merged`, `closed`), projects show their current-branch PR and up to three open PRs when expanded, and Settings gets a **Pull requests** card. PR state is cached per repo for two minutes (`<data>/prs-cache.json`) and refreshed on Refresh; clicking opens the PR in your browser. Without `gh` the list stays quiet.
 - 🚀 **Start a chat anywhere** — The sidebar **New chat** button or `⇧⌘N` (`Ctrl+Alt+N`) opens a fuzzy place picker even when the sidebar is hidden (the command shows it): **This folder** (the followed folder), **Choose another folder…**, every configured **remote host** (pick a folder seen in its chats or type a remote path), and **Add remote host…** right there if none exist yet. Project rows keep their project-targeted New chat; hybrid projects ask **This machine** vs **@host**.
 - 🔄 **Open chats switcher & cycling** — **Open chats…** (`⌥⌘O` / `Ctrl+Alt+O`) fuzzy-searches every chat pane open in this Tern window across sessions and tabs; Enter switches session/tab and focuses the exact pane. **Next open chat** (`⌃⌥⌘]` / `Ctrl+Alt+Shift+]`) and **Previous open chat** (`⌃⌥⌘[` / `Ctrl+Alt+Shift+[`) cycle without opening the sidebar. Pickers use fuzzy matching (substring matches first, then ordered subsequences).
+- 🎛️ **Custom commands & profiles** — Under **Projects Settings → Custom commands**, add named commands such as `omp-astra` or `omp-work --profile work`. They appear alongside the built-in harnesses in **Default harness** and **New chat with…** (`⌥⌘M` / `Ctrl+Alt+M`), so you can pick a different profile every time without editing settings. Choose **Terminal** to open a plain shell in the folder and pick your own agent or profile manually.
 - 🎯 **Primary Launch Directories** — Pick one folder as **Primary** (where fresh agent sessions spawn), while additional directories are automatically supplied via `--add-dir` to harnesses that support multi-folder workspaces (OMP, Claude Code, Codex).
 - 🔍 **Instant Full-Text Search** — FTS5-powered search across all your past sessions. Filter by **Worktree**, **Repository**, or **All history** with live keyword highlighting.
 - 👁️ **Read-only Chat Preview** — Select an OMP or Claude Code chat and choose **Preview** (or press `Space` in Projects) to read it in a drawer inside the panel without starting the agent: your messages on the right, the agent's on the left, tool calls condensed to one line, the newest part of long chats. The drawer follows your selection; `Esc`, `Space` or its close button closes it.
@@ -121,7 +126,7 @@ Standalone agent apps such as **T3 Code** give one agent a polished home in one 
 
 ## Keyboard-First Controls
 
-Default controls are listed below. Tern's preset and your overrides can change global shortcuts; **Settings → Global shortcuts** shows the bindings actually in effect. Tern's own preset uses `⌘N` for **New window**, so Projects binds New chat to `⇧⌘N` (macOS) and `Ctrl+Alt+N` elsewhere; rebind any of these in Tern Settings → Keyboard under **Projects**.
+Default controls are listed below. Tern's preset and your overrides can change global shortcuts; **Settings → Global shortcuts** shows the bindings actually in effect. Tern's own preset uses `⌘N` for **New window** and `⌥⌘N` for **New note**, so Projects binds New chat to `⇧⌘N` (macOS) / `Ctrl+Alt+N` elsewhere and New chat with… to `⌥⌘M` (macOS) / `Ctrl+Alt+M` elsewhere; rebind any of these in Tern Settings → Keyboard under **Projects**.
 
 | Action | macOS | Windows / Linux |
 |---|---|---|
@@ -130,7 +135,7 @@ Default controls are listed below. Tern's preset and your overrides can change g
 | **Cycle views** (Projects ➔ Found ➔ Search ➔ Settings) | `Tab` / `Shift + Tab` | `Tab` / `Shift + Tab` |
 | **Quick Search** from Projects or Settings | `/` | `/` |
 | **New chat** (place picker, works with sidebar hidden) | `⇧ ⌘ N` | `Ctrl + Alt + N` |
-| **New chat with…** (choose harness) | `⌥ ⇧ ⌘ N` | `Ctrl + Alt + Shift + N` |
+| **New chat with…** (choose harness) | `⌥ ⌘ M` | `Ctrl + Alt + M` |
 | **Open chats…** (quick switcher) | `⌥ ⌘ O` | `Ctrl + Alt + O` |
 | **Next / previous open chat** | `⌃ ⌥ ⌘ ]` / `⌃ ⌥ ⌘ [` | `Ctrl + Alt + Shift + ]` / `Ctrl + Alt + Shift + [` |
 | **Resume chat** | `Enter` | `Enter` |

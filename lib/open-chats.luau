@@ -35,6 +35,8 @@ local function looks_like_chat(p: any): boolean
 	for _, h in HARNESSES do
 		if base == h or line == h or string.find(line, "^" .. h .. " ") or string.find(line, "[/\\]" .. h .. " ") then return true end
 	end
+	-- Custom OMP wrappers/profiles such as omp-astra run as ordinary terminals.
+	if string.find(base, "^omp%-") or string.find(line, "^omp%-") then return true end
 	return false
 end
 

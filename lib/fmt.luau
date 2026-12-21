@@ -71,6 +71,8 @@ function fmt.agent_label(agent: string): string
 	elseif agent == "pi" then return "Pi"
 	elseif agent == "opencode" then return "OpenCode"
 	elseif agent == "cursor" then return "Cursor"
+	elseif agent == "custom" then return "Custom command"
+	elseif agent == "terminal" then return "Terminal"
 	else return agent end
 end
 
@@ -82,12 +84,14 @@ function fmt.agent_icon(agent: string): string
 	elseif agent == "pi" then return "pi-mark"
 	elseif agent == "opencode" then return "terminal"
 	elseif agent == "cursor" then return "cursor"
+	elseif agent == "custom" then return "terminal"
+	elseif agent == "terminal" then return "terminal"
 	else return "history" end
 end
 
 function fmt.agent_tone(agent: string, style: string?): string?
 	if style == "monochrome" then return nil end
-	local tones = { omp = "accent", claude = "warning", codex = "success", pi = "info", opencode = "user", cursor = "accent" }
+	local tones = { omp = "accent", claude = "warning", codex = "success", pi = "info", opencode = "user", cursor = "accent", custom = "accent", terminal = "muted" }
 	return (tones :: {[string]: string})[agent]
 end
 
