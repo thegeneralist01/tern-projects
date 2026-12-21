@@ -228,7 +228,7 @@
 		.sf-item[data-role="tern-projects.result"],
 		.sf-item[data-role="tern-projects.chat"],
 		.sf-item[data-role="tern-projects.child"],
-		.sf-item[data-role="tern-projects.live"],
+		.sf-item[data-role^="tern-projects.live"],
 		.sf-item[data-role="tern-projects.pr"] {
 			display: grid;
 			grid-template-columns: auto minmax(0, 1fr) auto;
@@ -241,24 +241,24 @@
 		.sf-item[data-role="tern-projects.result"] .sf-item-ic,
 		.sf-item[data-role="tern-projects.chat"] .sf-item-ic,
 		.sf-item[data-role="tern-projects.child"] .sf-item-ic,
-		.sf-item[data-role="tern-projects.live"] .sf-item-ic,
+		.sf-item[data-role^="tern-projects.live"] .sf-item-ic,
 		.sf-item[data-role="tern-projects.pr"] .sf-item-ic { grid-column: 1; grid-row: 1; }
 		.sf-item[data-role="tern-projects.result"] .sf-item-label,
 		.sf-item[data-role="tern-projects.chat"] .sf-item-label,
 		.sf-item[data-role="tern-projects.child"] .sf-item-label,
-		.sf-item[data-role="tern-projects.live"] .sf-item-label,
+		.sf-item[data-role^="tern-projects.live"] .sf-item-label,
 		.sf-item[data-role="tern-projects.pr"] .sf-item-label { grid-column: 2; grid-row: 1; }
-		.sf-item[data-role="tern-projects.live"] .sf-item-label,
+		.sf-item[data-role^="tern-projects.live"] .sf-item-label,
 		.sf-item[data-role="tern-projects.pr"] .sf-item-label { font-weight: 500; }
 		.sf-item[data-role="tern-projects.result"] .sf-item-value,
 		.sf-item[data-role="tern-projects.chat"] .sf-item-value,
 		.sf-item[data-role="tern-projects.child"] .sf-item-value,
-		.sf-item[data-role="tern-projects.live"] .sf-item-value,
+		.sf-item[data-role^="tern-projects.live"] .sf-item-value,
 		.sf-item[data-role="tern-projects.pr"] .sf-item-value { grid-column: 3; grid-row: 1; max-width: none; overflow: visible; white-space: nowrap; }
 		.sf-item[data-role="tern-projects.result"] .sf-item-detail,
 		.sf-item[data-role="tern-projects.chat"] .sf-item-detail,
 		.sf-item[data-role="tern-projects.child"] .sf-item-detail,
-		.sf-item[data-role="tern-projects.live"] .sf-item-detail,
+		.sf-item[data-role^="tern-projects.live"] .sf-item-detail,
 		.sf-item[data-role="tern-projects.pr"] .sf-item-detail { grid-column: 2 / span 2; grid-row: 2; line-height: 1.35; }
 		.sf-item[data-role="tern-projects.result"] .sf-t-mark {
 			color: light-dark(var(--t1), #fff);
@@ -266,12 +266,21 @@
 			border-radius: 3px;
 			padding: 0 1px;
 		}
-		.sf-item[data-role="tern-projects.live"] { border-radius: 0 6px 6px 0; box-shadow: inset 2px 0 0 var(--tc, var(--accent)); }
-		.sf-item[data-role="tern-projects.live"]:hover { background: rgb(from var(--tc, var(--accent)) r g b / 8%); }
-		.sf-item[data-role="tern-projects.live"][data-tone="warning"] { box-shadow: inset 2px 0 0 var(--warn); }
-		.sf-item[data-role="tern-projects.live"][data-tone="error"] { box-shadow: inset 2px 0 0 var(--bad); }
-		.sf-item[data-role="tern-projects.live"][data-tone="success"] { box-shadow: inset 2px 0 0 var(--ok); }
-		.sf-item[data-role="tern-projects.live"] .sf-item-value { font-weight: 500; }
+		.sf-item[data-role^="tern-projects.live"] { border-radius: 0 6px 6px 0; box-shadow: inset 2px 0 0 var(--tc, var(--accent)); }
+		.sf-item[data-role^="tern-projects.live"]:hover { background: rgb(from var(--tc, var(--accent)) r g b / 8%); }
+		.sf-item[data-role^="tern-projects.live"] .sf-item-detail .sf-t-strong { color: var(--t2); font-weight: 600; }
+		.sf-item[data-role="tern-projects.live-current"] {
+			background: light-dark(rgb(from var(--tc, var(--accent)) r g b / 12%), rgb(from var(--tc, var(--accent)) r g b / 18%));
+			box-shadow: inset 3px 0 0 var(--tc, var(--accent));
+		}
+		.sf-item[data-role="tern-projects.live-current"]:hover {
+			background: light-dark(rgb(from var(--tc, var(--accent)) r g b / 16%), rgb(from var(--tc, var(--accent)) r g b / 24%));
+		}
+		.sf-item[data-role="tern-projects.live-current"] .sf-item-label { font-weight: 600; }
+		.sf-item[data-role^="tern-projects.live"][data-tone="warning"] { box-shadow: inset 2px 0 0 var(--warn); }
+		.sf-item[data-role^="tern-projects.live"][data-tone="error"] { box-shadow: inset 2px 0 0 var(--bad); }
+		.sf-item[data-role^="tern-projects.live"][data-tone="success"] { box-shadow: inset 2px 0 0 var(--ok); }
+		.sf-item[data-role^="tern-projects.live"] .sf-item-value { font-weight: 500; }
 	}
 	/* Section headings live in the list so they scroll with their rows. */
 	.tp-sec-h {

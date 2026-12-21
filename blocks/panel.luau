@@ -2685,7 +2685,7 @@ local function list_view(s: any): any
 				props.value = {status}
 				local parts: {any} = {}
 				local where = fmt.basename(r.cwd or "")
-				if where ~= "" then table.insert(parts, ui.span(where, "muted")) end
+				if where ~= "" then table.insert(parts, ui.span(where, "strong")) end
 				if type(r.model) == "string" and r.model ~= "" then
 					if #parts > 0 then table.insert(parts, ui.span(" · ", "dim")) end
 					table.insert(parts, ui.span(r.model, "muted"))
@@ -2696,7 +2696,7 @@ local function list_view(s: any): any
 				end
 				if #parts > 0 then props.detail = parts end
 				props.title = (r.title or "") .. " · " .. fmt.path(r.cwd or "") .. " · " .. st.text .. (if r.focused then " · Current" else "")
-				props.role = "tern-projects.live"
+				props.role = if r.focused then "tern-projects.live-current" else "tern-projects.live"
 				props.actions = {click = "focus-live=" .. tostring(r.pane), dblclick = "ignore", menu = menu_ids(s, key)}
 			elseif row.kind == "pr" then
 				local pr = r.pr
