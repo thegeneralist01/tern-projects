@@ -19,6 +19,7 @@ local NAME_FIELD = "layer.editor.form.name"
 local SEARCH_FIELD = "main.searchbox.query"
 local NULL = (tern.json :: any).null
 local LAUNCH_CLAIM_LIFETIME = 10 -- seconds; window.luau rejects claims outside the same bound
+local SIDEBAR_COLS_KEY = "sidebar-cols:v1:"
 local launch_nonce = 0
 local cancel_flow: (any) -> ()
 
@@ -3168,6 +3169,13 @@ local panel: BlockDef<any> = {
 			return stored_filter() or "folder"
 		end
 		local s: any = {cx = cx, mode = args and args[1] or "projects", ctx_cwd = carried_cwd or (args and args[2] or ""), view = "mine", recent_filter = initial_filter(), recent_scope = nil, recent_pending = nil, recent_error = nil, projects = {}, pinned = {}, recent = {}, expanded = {}, more = {}, collapsed = stored_collapsed(), settings = {icon_style = "color"}, query = tf.new(""), query_all = false, scope = "all", sort = "updated", results = {}, total = 0, offset = 0, page = 0, rows = {}, order = {}, gen = 0, tokens = {}, alive = true, busy = false, indexing = false, loaded = false, archived = {}, launch_pending = false, launch_slow = false, launch_wait_seq = 0, live = {}, prs = {}, pr_show = {}, prs_gh = nil, prs_loading = false, prs_token = 0, prs_at = 0, prs_error = nil, remote_status = nil, remote_syncing = false, remote_error = nil, last_resume = nil}
+		local stored_ok, stored_cols = pcall(tern.kv.get, SIDEBAR_COLS_KEY .. tostring(cx.pane))
+		if stored_ok and type(stored_cols) == "number" and stored_cols > 0 then
+			s.cols = stored_cols
+		elseif type(cx.cols) == "number" and cx.cols > 0 then
+			s.cols = cx.cols
+			pcall(tern.kv.set, SIDEBAR_COLS_KEY .. tostring(cx.pane), cx.cols)
+		end
 		workspaces.init(s, live, function(state: any, cwd: string, choose: boolean?)
 			if state.launch_pending then return end
 			cancel_flow(state)
@@ -3223,7 +3231,11 @@ local panel: BlockDef<any> = {
 	end,
 	save = function(s) return {mode = s.mode, view = s.view, query = s.query.text, scope = s.scope, sort = s.sort, recents = s.recent_filter, ctx_cwd = s.ctx_cwd} end,
 	-- Width-dependent layout (row previews, icon-only controls) must follow pane resizes.
-	resize = function(s, cols, _rows, _cx) s.cols = cols end,
+	-- The window reads the reported width to keep the sidebar at its remembered column width.
+	resize = function(s, cols, _rows, cx)
+		s.cols = cols
+		pcall(tern.kv.set, SIDEBAR_COLS_KEY .. tostring(cx.pane), cols)
+	end,
 	title = function(s) return if s.mode == "projects" then "Projects" elseif s.mode == "search" then "Projects · Search" elseif s.mode == "workspaces" then "Projects · Workspaces" else "Projects · Settings" end,
 	view = function(s, cx)
 		-- `cx.cols` is a placeholder until the pane reports a resize; only trust reported widths.
@@ -3359,6 +3371,15 @@ local panel: BlockDef<any> = {
 		end
 		if name == "action" and ev.act == "follow-cwd" then
 			if follow_cwd(s, ev.value) then cx:render() end
+			return
+		end
+		if name == "action" and ev.act == "sidebar-cols" then
+			local cols = tonumber(ev.value)
+			if cols and cols > 0 then
+				s.cols = math.floor(cols + 0.5)
+				pcall(tern.kv.set, SIDEBAR_COLS_KEY .. tostring(cx.pane), s.cols)
+				cx:render()
+			end
 			return
 		end
 		if workspaces.event(s, ev) then
