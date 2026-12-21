@@ -4,6 +4,8 @@ All notable changes to `tern-projects` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.20] — 2026-12-21
+
 ### Added
 - **Omnipresent sidebar**: the Projects panel is now a left sidebar that follows the shown tab — it moves with you on tab switches, opens at a comfortable 64-column default, keeps the width you drag the divider to across hide/reopen, and `⇧⌘B` (`Ctrl+Shift+B` elsewhere) shows or hides it. Because Tern's preset owns `⇧⌘B`, the first start writes a one-time `shift+cmd+b` → `plugin.tern-projects.projects` binding to Tern's `settings.json` unless you already bound that chord. A panel lost to a plugin reload or a closed tab is recreated; closing it with `⌘W` hides it until you toggle it back.
 - **T3-style chat sidebar**: an **Open chats** section lists every chat pane open in this window across sessions/tabs (agent blocks and harness-running terminals) with colorful per-chat icons/rails, status (`Working 12s`, `Needs you 12s`, `Done`, `Failed`, `Idle`) and a `current` marker on the focused chat; clicking switches session/tab and focuses the pane. The focused chat row also gets a tinted background and stronger rail/title weight, and project names in open-chat rows are bolded and brightened for quick scanning. Section headers (**Open chats**, **Pinned**, **Projects**, **Recents**) are collapsible with chevrons and persist their collapsed state in KV. Single-clicking a chat row selects it; double-clicking (or Enter) opens it — resuming it, or focusing the live pane already showing it. Chat rows are two-line (project, then `· @host` for remote chats only, then PR chip) with tabular ages. Remote folders in **Found** are grouped per host, show the host badge, and do not offer local New chat or Delete.
