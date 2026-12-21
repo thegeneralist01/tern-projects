@@ -4,6 +4,11 @@ All notable changes to `tern-projects` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.21] — 2026-12-21
+
+### Fixed
+- **Open chats elapsed timer** now survives plugin reloads and keeps counting through repeated agent progress updates instead of restarting at zero.
+
 ## [0.2.20] — 2026-12-21
 
 ### Added
