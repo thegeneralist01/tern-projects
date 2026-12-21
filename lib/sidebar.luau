@@ -270,6 +270,8 @@ local function pin(cx: any, tab: number, pane: number)
 	send_cwd(cx, pane)
 end
 
+local follow: (any) -> ()
+
 local function open_panel(cx: any, tab: number, mode: string, cwd: string): number?
 	local layout = cx.session:layout(tab)
 	if not layout or layout.zoomed then return nil end
@@ -308,7 +310,7 @@ local function close_panel(cx: any, pane: number)
 end
 
 -- Keep the panel in the shown tab while open; remove it while hidden.
-local function follow(cx: any)
+follow = function(cx: any)
 	if not cx or not local_host(cx) then return end
 	drop_broken(cx)
 	local tab = shown_tab(cx)

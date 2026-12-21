@@ -17,6 +17,10 @@ All notable changes to `tern-projects` will be documented in this file.
 - **Remote chats**: Settings → **Remote hosts** adds SSH hosts from `~/.ssh/config` (following `Include` globs) or Tern's saved hosts. Projects mirrors only harness history folders with `rsync --delete --prune-empty-dirs` over non-interactive SSH, indexes them with a host badge (`uid` suffixed `@host`), and resumes a remote chat through a local `ssh -t host 'cd … && <resume>'` tab. Remote chats appear in global recents, `all` search, pins, archive and explicit assignments; they never match local project folder rules or folder scopes. Remote folders discovered in **Found** group per host and are read-only (no local New chat, no PR lookup). Deleting a remote chat is refused and the action is hidden; **Forget** removes only the local mirror and its index rows. SQLite-backed OpenCode/Cursor stores and Codex state databases are not mirrored (Codex JSONL sessions are).
 - Index schema v2 adds `sessions.host` and host-scoped `sources`; existing indexes are rebuilt automatically and `library.sqlite` is untouched.
 
+### Fixed
+- Reopening the sidebar no longer raises a timer error while the panel mounts, so it reliably settles at its remembered width.
+- **Open chats** elapsed times keep counting through repeated working updates instead of resetting every few seconds.
+
 ## [0.2.19] — 2026-12-17
 
 ### Fixed

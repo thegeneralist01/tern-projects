@@ -116,9 +116,9 @@ function M.start()
 		if not cx then return end
 		if ev.new == "working" or ev.new == "waiting_input" then
 			marks[ev.pane] = nil
-			since[ev.pane] = os.time()
 		end
-		last_state[ev.pane] = ev.new
+		-- snapshot() records state transitions and resets since only when an agent
+		-- actually enters working/waiting, so repeated progress events keep elapsed.
 		publish(cx)
 	end)
 	tern.on("agent_finished", function(ev: any, cx: any)
