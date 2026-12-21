@@ -5,9 +5,10 @@
 local open_chats = require("./open-chats")
 local M = {}
 local KIND = "tern-projects.panel"
+local SINCE_KEY = "live-since:v1"
 local started = false
-local since: {[number]: number} = {}
-local last_state: {[number]: string} = {}
+local since: {[string]: {at: number, cwd: string}} = {}
+local since_loaded = false
 -- Finished results the user has not seen yet, by pane id.
 local marks: {[number]: {pane: number, state: string, at: number, tab: number?}} = {}
 
@@ -17,7 +18,32 @@ local function panes(cx: any): {[string]: any}
 	return out
 end
 
+local function pane_key(cx: any, pane: number): string
+	local ok, window = pcall(function() return cx:window_key() end)
+	return (if ok and type(window) == "string" then window else "") .. ":" .. tostring(pane)
+end
+
+local function load_since()
+	if since_loaded then return end
+	since_loaded = true
+	local ok, value = pcall(tern.kv.get, SINCE_KEY)
+	if not ok or type(value) ~= "table" then return end
+	for key, record in value do
+		if type(key) == "string" and type(record) == "table" and type(record.at) == "number" then
+			since[key] = {at = record.at, cwd = if type(record.cwd) == "string" then record.cwd else ""}
+		end
+	end
+end
+
+local function save_since()
+	local out: {[string]: any} = {}
+	for key, record in since do out[key] = {at = record.at, cwd = record.cwd} end
+	pcall(tern.kv.set, SINCE_KEY, out)
+end
+
 local function snapshot(cx: any): {any}
+	load_since()
+	local changed = false
 	local rows: {any} = {}
 	local seen: {[number]: boolean} = {}
 	for _, chat in open_chats.list(cx) do
@@ -27,15 +53,20 @@ local function snapshot(cx: any): {any}
 			local mark = marks[pane]
 			if mark then state = mark.state end
 		end
-		local at = since[pane]
-		if at == nil then
-			at = os.time()
-			since[pane] = at
+		local key = pane_key(cx, pane)
+		local cwd = if type(chat.cwd) == "string" then chat.cwd else ""
+		local record = since[key]
+		if state == "working" or state == "waiting_input" then
+			if record == nil or record.cwd ~= cwd then
+				record = {at = os.time(), cwd = cwd}
+				since[key] = record
+				changed = true
+			end
+		elseif record ~= nil then
+			since[key] = nil
+			changed = true
 		end
-		if last_state[pane] ~= state then
-			last_state[pane] = state
-			if state == "working" or state == "waiting_input" then since[pane] = os.time(); at = since[pane] end
-		end
+		local at = if record ~= nil then record.at else os.time()
 		seen[pane] = true
 		table.insert(rows, {
 			pane = pane,
@@ -75,6 +106,7 @@ local function snapshot(cx: any): {any}
 		if a.since ~= b.since then return a.since < b.since end
 		return a.pane < b.pane
 	end)
+	if changed then save_since() end
 	return rows
 end
 
@@ -114,15 +146,32 @@ function M.start()
 	started = true
 	tern.on("agent_state", function(ev: any, cx: any)
 		if not cx then return end
+		load_since()
+		local key = pane_key(cx, ev.pane)
 		if ev.new == "working" or ev.new == "waiting_input" then
 			marks[ev.pane] = nil
+			local record = since[key]
+			if record == nil or (ev.old ~= nil and ev.old ~= ev.new) then
+				local cwd = ""
+				for _, chat in open_chats.list(cx) do
+					if chat.pane == ev.pane then cwd = if type(chat.cwd) == "string" then chat.cwd else ""; break end
+				end
+				since[key] = {at = os.time(), cwd = cwd}
+				save_since()
+			end
+		elseif since[key] ~= nil then
+			since[key] = nil
+			save_since()
 		end
-		-- snapshot() records state transitions and resets since only when an agent
-		-- actually enters working/waiting, so repeated progress events keep elapsed.
+		-- Elapsed starts only on an actual transition into working/waiting;
+		-- repeated progress events and plugin reloads keep the running clock.
 		publish(cx)
 	end)
 	tern.on("agent_finished", function(ev: any, cx: any)
 		if not cx then return end
+		load_since()
+		local key = pane_key(cx, ev.pane)
+		if since[key] ~= nil then since[key] = nil; save_since() end
 		local state = if ev.result == "failed" then "failed" elseif ev.result == "done" or ev.result == "exited" then "done" else "idle"
 		if state == "done" or state == "failed" then
 			local p = panes(cx)[tostring(ev.pane)]
@@ -146,10 +195,20 @@ function M.start()
 			end
 			if name == "pane_closed" then
 				-- Pane ids are not reused within a window session; drop stale state anyway.
+				load_since()
 				local list = cx.session:panes()
 				local alive: {[string]: boolean} = {}
-				for _, p in list do alive[tostring(p.pane)] = true end
-				for pane in since do if not alive[tostring(pane)] then since[pane] = nil; last_state[pane] = nil; marks[pane] = nil end end
+				for _, p in list do alive[pane_key(cx, p.pane)] = true end
+				local changed = false
+				for key in since do
+					if not alive[key] then since[key] = nil; changed = true end
+				end
+				if changed then save_since() end
+				for pane in marks do
+					local live_pane = false
+					for _, p in list do if p.pane == pane then live_pane = true; break end end
+					if not live_pane then marks[pane] = nil end
+				end
 			end
 			publish(cx)
 		end)
