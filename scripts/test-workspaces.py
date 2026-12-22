@@ -30,7 +30,7 @@ local installed, executable_present, poll_state = false, false, "running"
 local settings, launch_error = {}, nil
 tern = {
     ui = {node = node, el = node, col = function(children) return node("col", nil, children) end, span = function(text, class) return node("span", {text = text, class = class}) end, link = function(text, href, class) return node("span", {text = text, href = href, class = class}) end},
-    json = {array = function(value) return value end, null = false, decode = function(value) return value end},
+    json = {array = function(value) return value end, null = false, decode = function(value) return value end, encode = function(value) return value end},
     fs = {exists = function() return executable_present end, write = function() end},
     pane = {list = function() return {{pane = 1}} end},
     plugin = {data = "/tmp/ws-test/plugin"},

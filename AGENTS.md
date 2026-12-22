@@ -24,7 +24,8 @@ cargo clippy --locked --manifest-path indexer/Cargo.toml --all-targets -- -D cli
 python3 scripts/check-luau.py                          # Requires luau-compile 0.745
 python3 scripts/test_chat_launch.py                    # Requires Luau CLI 0.745
 python3 scripts/test_recents.py                        # Requires Luau CLI 0.745; Recents scope, no model
-python3 scripts/test_follow_cwd.py                     # Requires Luau CLI 0.745; panel folder follows the tab's terminal, no window
+python3 scripts/test_follow_cwd.py                   # Requires Luau CLI 0.745; panel folder follows the tab's terminal, no window
+python3 scripts/test_sidebar.py                      # Requires Luau CLI 0.745; per-tab sidebar panels, no moves or resizes on tab switch
 python3 scripts/test-workspaces.py                     # Optional tab, launch, dialogs and mutation guards
 python3 scripts/test-workspace-agents.py               # Lazy native Tern agent tracking
 actionlint                                           # Requires actionlint 1.7.12
