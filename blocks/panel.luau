@@ -20,6 +20,12 @@ local SEARCH_FIELD = "main.searchbox.query"
 local NULL = (tern.json :: any).null
 local LAUNCH_CLAIM_LIFETIME = 10 -- seconds; window.luau rejects claims outside the same bound
 local SIDEBAR_COLS_KEY = "sidebar-cols:v1:"
+local function report_cols(cx: any, cols: number)
+	pcall(tern.kv.set, SIDEBAR_COLS_KEY .. tostring(cx.pane), cols)
+	if tern.plugin and tern.plugin.data then
+		pcall(tern.fs.write, tern.plugin.data .. "/sidebar-cols-" .. tostring(cx.pane), tostring(cols))
+	end
+end
 local launch_nonce = 0
 local cancel_flow: (any) -> ()
 
@@ -666,6 +672,7 @@ local open_remote_folder_path_picker: (any, string, boolean?, string?) -> ()
 local open_new_chat_picker: (any, boolean, string?) -> ()
 local function refresh(s: any, automatic: boolean?)
 	-- The window answers with the followed shell's folder (see lib/follow-cwd).
+	s.refreshed_at = os.time()
 	s.cx:open("tern-projects://follow?")
 	if not automatic then workspaces.detect(s) end
 	reload(s)
@@ -3372,6 +3379,95 @@ local function layer_view(s: any): any?
 	return nil
 end
 
+-- Shared sidebar view state ------------------------------------------------------------------------
+
+-- Every tab has its own panel pane (lib/sidebar.luau), so they keep the view the user is looking at
+-- in one KV record: mode, project view, search query and scope, selection and expanded projects.
+-- Only the panel in the shown tab (marked active by the window) writes it; the others read it on
+-- creation and when the window syncs them after a tab switch.
+local SHARED_STATE_KEY = "sidebar-state:v1"
+
+local function shared_state(): any
+	local ok, value = pcall(tern.kv.get, SHARED_STATE_KEY)
+	if ok and type(value) == "table" then return value end
+	return nil
+end
+
+local function shared_view(s: any): any
+	return {
+		mode = s.mode, view = s.view, query = s.query.text, query_all = s.query_all == true,
+		scope = s.scope, sort = s.sort, project_id = s.project_id, project_label = s.project_label,
+		search_cwd = s.search_cwd, expanded = s.expanded, sel = s.sel,
+	}
+end
+
+local function remember_shared(s: any)
+	if not s.shared_active then return end
+	local state = shared_view(s)
+	local encoded = tern.json.encode(state)
+	if encoded == s.shared_json then return end
+	s.shared_json = encoded
+	pcall(tern.kv.set, SHARED_STATE_KEY, state)
+end
+
+local function init_shared(s: any, state: any)
+	if type(state) ~= "table" then return end
+	local mode = state.mode
+	if mode == "projects" or mode == "workspaces" or mode == "search" or mode == "settings" then s.mode = mode end
+	if state.view == "mine" or state.view == "discovered" then s.view = state.view end
+	if state.scope == "workspace" or state.scope == "repository" or state.scope == "all" then s.scope = state.scope end
+	if state.sort == "updated" or state.sort == "relevance" then s.sort = state.sort end
+	if type(state.query) == "string" then tf.set(s.query, state.query); s.query_all = state.query_all == true end
+	if type(state.project_id) == "string" then s.project_id = state.project_id; s.project_label = state.project_label end
+	if type(state.search_cwd) == "string" then s.search_cwd = state.search_cwd end
+	if type(state.expanded) == "table" then s.expanded = state.expanded end
+	if type(state.sel) == "string" then s.sel = state.sel end
+end
+
+local function apply_shared(s: any, state: any): boolean
+	if type(state) ~= "table" then return false end
+	local reload_needed, rebuild_needed = false, false
+	local mode = state.mode
+	if mode == "projects" or mode == "search" or mode == "workspaces" or mode == "settings" then
+		if mode == "workspaces" and not s.workspaces.available then mode = "projects" end
+		if mode ~= s.mode then
+			cancel_flow(s)
+			if s.mode == "workspaces" then workspaces.leave(s) end
+			s.mode = mode; s.page = 0; s.settings_focus = nil
+			if mode == "settings" then watch_shortcuts(s); fetch_remote_status(s) end
+			if mode == "projects" then fetch_prs(s, false) end
+			reload_needed, rebuild_needed = true, true
+		end
+	end
+	if (state.view == "mine" or state.view == "discovered") and state.view ~= s.view then
+		s.view = state.view; reload_needed, rebuild_needed = true, true
+	end
+	if (state.scope == "workspace" or state.scope == "repository" or state.scope == "all") and state.scope ~= s.scope then
+		s.scope = state.scope; reload_needed, rebuild_needed = true, true
+	end
+	if (state.sort == "updated" or state.sort == "relevance") and state.sort ~= s.sort then
+		s.sort = state.sort; reload_needed = true
+	end
+	if type(state.query) == "string" and (state.query ~= s.query.text or (state.query_all == true) ~= s.query_all) then
+		tf.set(s.query, state.query); s.query_all = state.query_all == true; reload_needed, rebuild_needed = true, true
+	end
+	local pid = if type(state.project_id) == "string" then state.project_id else nil
+	if pid ~= s.project_id then
+		s.project_id = pid; s.project_label = if pid then state.project_label else nil; reload_needed, rebuild_needed = true, true
+	end
+	local scwd = if type(state.search_cwd) == "string" then state.search_cwd else nil
+	if scwd ~= s.search_cwd then s.search_cwd = scwd; reload_needed, rebuild_needed = true, true end
+	if type(state.expanded) == "table" and tern.json.encode(state.expanded) ~= tern.json.encode(s.expanded) then
+		s.expanded = state.expanded; rebuild_needed = true
+	end
+	if type(state.sel) == "string" and state.sel ~= s.sel then s.sel = state.sel; rebuild_needed = true end
+	if reload_needed then s.offset = 0; s.page = 0 end
+	if rebuild_needed then rebuild(s) end
+	if reload_needed then reload(s) else follow_preview(s) end
+	s.shared_json = tern.json.encode(shared_view(s))
+	return true
+end
+
 -- Block --------------------------------------------------------------------------------------------
 
 local panel: BlockDef<any> = {
@@ -3388,7 +3484,7 @@ local panel: BlockDef<any> = {
 			s.cols = stored_cols
 		elseif type(cx.cols) == "number" and cx.cols > 0 then
 			s.cols = cx.cols
-			pcall(tern.kv.set, SIDEBAR_COLS_KEY .. tostring(cx.pane), cx.cols)
+			report_cols(cx, cx.cols)
 		end
 		workspaces.init(s, live, function(state: any, cwd: string, choose: boolean?)
 			if state.launch_pending then return end
@@ -3400,7 +3496,11 @@ local panel: BlockDef<any> = {
 		end, function(state: any)
 			change_mode(state, "projects")
 		end)
-		if saved then
+		s.passive = args ~= nil and args[3] == "passive"
+		local shared = shared_state()
+		if shared then
+			init_shared(s, shared)
+		elseif saved then
 			if saved.mode == "workspaces" then s.mode = "workspaces" end
 			if saved.view == "mine" or saved.view == "discovered" then s.view = saved.view end
 			if saved.scope == "workspace" or saved.scope == "repository" or saved.scope == "all" then s.scope = saved.scope end
@@ -3408,6 +3508,7 @@ local panel: BlockDef<any> = {
 			if type(saved.query) == "string" then tf.set(s.query, saved.query) end
 		end
 		if s.mode == "workspaces" and not s.workspaces.available then s.mode = "projects" end
+		s.shared_json = tern.json.encode(shared_view(s))
 		s.update_snapshot = updates.get()
 		s.update_unsubscribe = updates.subscribe(function()
 			if not live(s) then return end
@@ -3427,28 +3528,48 @@ local panel: BlockDef<any> = {
 		end)
 		rebuild(s)
 		if s.mode == "settings" then watch_shortcuts(s) end
-		refresh(s)
+		-- A panel in a hidden tab only reloads its list; the shown tab's panel (or one synced on
+		-- becoming shown) runs the full refresh, index and remote sync.
+		if s.passive then reload(s) else refresh(s) end
 		local function tick()
-			tern.timer(120000, function() if not live(s) then s.alive = false; return end; refresh(s, true); tick() end)
+			tern.timer(120000, function()
+				if not live(s) then s.alive = false; return end
+				if s.shared_active then refresh(s, true) end
+				tick()
+			end)
 		end
 		tick()
 		-- Elapsed times in the Open chats section tick once a second while an agent runs.
 		local function live_tick()
 			tern.timer(1000, function()
 				if not live(s) then return end
-				if has_active_live(s) then s.cx:render() end
+				if s.shared_active and has_active_live(s) then s.cx:render() end
 				live_tick()
 			end)
 		end
 		live_tick()
 		return s
 	end,
-	save = function(s) return {mode = s.mode, view = s.view, query = s.query.text, scope = s.scope, sort = s.sort, recents = s.recent_filter, ctx_cwd = s.ctx_cwd} end,
+	unmount = function(s, _cx)
+		-- Stop pending backend callbacks from rendering into an unmounted pane
+		-- (rapid open/close or a package reload).
+		s.alive = false
+		if s.update_unsubscribe then
+			local unsubscribe = s.update_unsubscribe
+			s.update_unsubscribe = nil
+			pcall(unsubscribe)
+		end
+		pcall(cancel_flow, s)
+	end,
+	save = function(s)
+		remember_shared(s)
+		return {mode = s.mode, view = s.view, query = s.query.text, scope = s.scope, sort = s.sort, recents = s.recent_filter, ctx_cwd = s.ctx_cwd}
+	end,
 	-- Width-dependent layout (row previews, icon-only controls) must follow pane resizes.
 	-- The window reads the reported width to keep the sidebar at its remembered column width.
 	resize = function(s, cols, _rows, cx)
 		s.cols = cols
-		pcall(tern.kv.set, SIDEBAR_COLS_KEY .. tostring(cx.pane), cols)
+		report_cols(cx, cols)
 	end,
 	title = function(s) return if s.mode == "projects" then "Projects" elseif s.mode == "search" then "Projects · Search" elseif s.mode == "workspaces" then "Projects · Workspaces" else "Projects · Settings" end,
 	view = function(s, cx)
@@ -3587,13 +3708,21 @@ local panel: BlockDef<any> = {
 			if follow_cwd(s, ev.value) then cx:render() end
 			return
 		end
-		if name == "action" and ev.act == "sidebar-cols" then
-			local cols = tonumber(ev.value)
-			if cols and cols > 0 then
-				s.cols = math.floor(cols + 0.5)
-				pcall(tern.kv.set, SIDEBAR_COLS_KEY .. tostring(cx.pane), s.cols)
-				cx:render()
+		if name == "action" and ev.act == "sidebar-sync" then
+			s.shared_active = true
+			local state = shared_state()
+			if state then apply_shared(s, state) end
+			if s.passive then
+				s.passive = false
+				refresh(s)
+			elseif os.time() - (s.refreshed_at or 0) >= 120 then
+				refresh(s, true)
 			end
+			cx:render()
+			return
+		end
+		if name == "action" and ev.act == "sidebar-inactive" then
+			s.shared_active = false
 			return
 		end
 		if workspaces.event(s, ev) then
@@ -3653,7 +3782,7 @@ local panel: BlockDef<any> = {
 			elseif string.sub(act, 1, 5) == "open=" then
 				local payload = string.sub(act, 6)
 				local mode, cwd = string.match(payload, "^([^:]+):?(.*)")
-				if mode then s.editor = nil; cancel_flow(s); if cwd ~= "" then s.ctx_cwd = cwd end; change_mode(s, mode) end
+				if mode then s.shared_active = true; s.editor = nil; cancel_flow(s); if cwd ~= "" then s.ctx_cwd = cwd end; change_mode(s, mode) end
 			elseif s.picker and not (s.editor and s.editor.browser) then picker_action(s, act)
 			elseif s.editor then
 				if s.editor.browser then

@@ -27,7 +27,7 @@ end
 local kv = {}
 tern = {
     ui = {node = node, el = node, col = function(children) return node("col", nil, children) end, span = function(text) return node("span", {text = text}) end, link = function(text, href) return node("span", {text = text, href = href}) end},
-    json = {array = function(value) return value end, null = false, decode = function(value) return value end},
+    json = {array = function(value) return value end, null = false, decode = function(value) return value end, encode = function(value) return value end},
     fs = {exists = function() return true end, write = function() end},
     pane = {list = function() return {{pane = 1}} end},
     plugin = {data = "/tmp/recents-test/plugin"},
@@ -87,7 +87,8 @@ local function flush()
 end
 local opened, runs = {}, {}
 modules.cli.run = function(args, _, cb) table.insert(runs, args); if cb then cb({}) end end
-local cx = {pane = 1, render = function() end, frame = function() end, toast = function() end, open = function(_, url) table.insert(opened, url) end, copy = function() end}
+local renders = 0
+local cx = {pane = 1, render = function() renders += 1 end, frame = function() end, toast = function() end, open = function(_, url) table.insert(opened, url) end, copy = function() end}
 local function action(s, act, value)
     panel.event(s, {ev = "action", act = act, value = value}, cx)
 end
@@ -269,6 +270,37 @@ panel.key(retargeted, {name = "l", text = "l"}, cx)
 local picked = modules.picker.selected_item(retargeted.picker)
 check(picked and picked.id == "claude", "typing fuzzy-filters harnesses and selects the best match")
 panel.key(retargeted, {name = "escape"}, cx)
+-- Shared sidebar state: only the active panel writes it; a new or synced panel adopts it.
+local shared_panel = start(nil); flush()
+local initial_shared = kv["sidebar-state:v1"]
+panel.save(shared_panel)
+check(kv["sidebar-state:v1"] == initial_shared, "an inactive panel does not write shared sidebar state")
+panel.event(shared_panel, {ev = "action", id = "main", act = "sidebar-sync"}, cx)
+action(shared_panel, "open=search:"); flush()
+modules.textfield.set(shared_panel.query, "needle")
+panel.save(shared_panel)
+check(kv["sidebar-state:v1"] and kv["sidebar-state:v1"].mode == "search", "the active panel writes the shared mode")
+check(kv["sidebar-state:v1"].query == "needle", "the shared state carries the search query")
+local adopted = start(nil)
+check(adopted.mode == "search" and adopted.query.text == "needle", "a new tab's panel adopts the shared mode and query")
+flush()
+local changed = table.clone(kv["sidebar-state:v1"])
+changed.mode = "projects"; changed.query = ""; changed.view = "discovered"
+kv["sidebar-state:v1"] = changed
+panel.event(adopted, {ev = "action", id = "main", act = "sidebar-sync"}, cx); flush()
+check(adopted.mode == "projects" and adopted.view == "discovered" and adopted.query.text == "", "a synced panel adopts the shared mode, view and query")
+panel.event(adopted, {ev = "action", id = "main", act = "sidebar-inactive"}, cx)
+local before = kv["sidebar-state:v1"]
+action(adopted, "view", "mine"); panel.save(adopted)
+check(kv["sidebar-state:v1"] == before, "an inactive panel stops writing shared sidebar state")
+-- Closing a panel (unmount) stops late backend replies from rendering into it.
+flush()
+local closing_panel = start(nil)
+local renders_before = renders
+panel.unmount(closing_panel, cx)
+check(closing_panel.alive == false, "unmount marks the panel dead")
+settle()
+check(renders == renders_before, "a late backend reply after unmount does not render")
 print("Recents scope: " .. tostring(assertions) .. " assertions passed (no model or network)")
 '''
     names = ("textfield", "fmt", "input", "ui", "project-editor", "picker", "resume", "chat-launch", "workspaces", "sidebar-view", "panel")

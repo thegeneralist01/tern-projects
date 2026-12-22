@@ -67,7 +67,7 @@ local function publish(cx: any)
 		if p.block == "tern-projects.panel" then
 			local focused = panes(cx)[tostring(cx.session:focused())]
 			local payload = tern.json.encode({agents = rows, visible = focused ~= nil and focused.tab == p.tab})
-			cx.session:event(p.pane, {ev = "action", id = "main", act = "workspace-agents", value = payload})
+			pcall(function() cx.session:event(p.pane, {ev = "action", id = "main", act = "workspace-agents", value = payload}) end)
 		end
 	end
 end
@@ -139,7 +139,7 @@ function M.start()
 		else
 			local nonce = fmt.unpct(string.match(q, "nonce=([^&]*)") or "")
 			local focused = panes(cx)[tostring(cx.session:focused())]
-			cx.session:event(link.pane, {ev = "action", id = "main", act = "workspace-agents", value = tern.json.encode({agents = M.snapshot(cx), nonce = nonce, visible = focused ~= nil and focused.tab == origin.tab})})
+			pcall(function() cx.session:event(link.pane, {ev = "action", id = "main", act = "workspace-agents", value = tern.json.encode({agents = M.snapshot(cx), nonce = nonce, visible = focused ~= nil and focused.tab == origin.tab})}) end)
 		end
 		return {handled = true}
 	end)
