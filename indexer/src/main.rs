@@ -358,7 +358,7 @@ fn run_library(db_path: &Path, home: &Path) -> Result<serde_json::Value> {
             library::Library::open(db_path)?.update_settings(default_harness, icon_style, custom_commands)
         }
         Request::Folders { path, cwd, offset, limit } => library::folders(&path, &cwd, home, offset, limit),
-        Request::Harnesses => harnesses::list(home),
+        Request::Harnesses { refresh } => harnesses::list(db_path, home, refresh),
         Request::LaunchPlan { harness, project_id, cwd, primary, custom_command } => {
             let folders = match (project_id, cwd) {
                 (Some(id), None) => {

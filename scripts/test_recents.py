@@ -40,6 +40,7 @@ tern = {
 local global_recent = {{uid = "all-1", title = "All one"}, {uid = "all-2", title = "All two"}}
 local scoped_recent = {{uid = "repo-1", title = "Repo one"}}
 local projects, snapshot_error = {}, nil
+local snapshot_settings = {}
 local calls, pending = {}, {}
 local modules = {picker = {}, resume = {}, updates = {get = function() return {} end, subscribe = function() return function() end end}}
 modules.cli = {
@@ -52,12 +53,16 @@ local function require(path)
     return assert(modules[name], "unknown fixture dependency: " .. path)
 end
 __MODULES__
+local launched = {}
+modules["chat-launch"].open = function(_, cwd, command, placement, resuming)
+    table.insert(launched, {cwd = cwd, command = command, placement = placement, resuming = resuming})
+end
 local panel = modules.panel
 local function answer(job)
     local p = job.payload
     if p.op == "snapshot" then
         if snapshot_error then job.cb(nil, snapshot_error); return end
-        job.cb({projects = projects, settings = {}, pinned = {}, recent = if p.recent_cwd then table.clone(scoped_recent) else table.clone(global_recent)}, nil)
+        job.cb({projects = projects, settings = snapshot_settings, pinned = {}, recent = if p.recent_cwd then table.clone(scoped_recent) else table.clone(global_recent)}, nil)
     else
         job.cb({}, nil)
     end
@@ -233,6 +238,20 @@ check(retargeted.offset == 0 and runs[#runs][5] == "/tmp/recents/search", "Workt
 table.clear(opened)
 action(retargeted, "refresh"); flush()
 check(table.find(opened, "tern-projects://follow?") ~= nil, "Refresh asks the window for the followed folder")
+-- A custom OMP wrapper selected as the default resumes OMP chats through the wrapper.
+snapshot_settings = {default_harness = "custom:omp-astra", custom_commands = {{id = "omp-astra", name = "omp-astra", command = "omp-astra --profile work"}}}
+global_recent = {{uid = "omp-1", title = "OMP chat", agent = "omp", cwd = "/tmp/recents/repo", resume = {kind = "tab", command = "omp --resume '/tmp/omp.jsonl'"}}}
+scoped_recent = global_recent
+local omp_panel = start(nil); flush()
+omp_panel.sel = "recent:omp-1"
+table.clear(launched)
+action(omp_panel, "resume"); flush()
+check(#launched == 1 and launched[1].command == "omp-astra --profile work --resume '/tmp/omp.jsonl'" and launched[1].resuming, "custom OMP default resumes through its wrapper")
+snapshot_settings = {default_harness = "omp", custom_commands = {}}
+action(omp_panel, "reload"); flush()
+omp_panel.sel = "recent:omp-1"
+action(omp_panel, "resume"); flush()
+check(launched[#launched].command == "omp --resume '/tmp/omp.jsonl'", "built-in OMP default keeps the plain resume command")
 print("Recents scope: " .. tostring(assertions) .. " assertions passed (no model or network)")
 '''
     names = ("textfield", "fmt", "input", "ui", "project-editor", "picker", "resume", "chat-launch", "workspaces", "sidebar-view", "panel")

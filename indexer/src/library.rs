@@ -52,7 +52,10 @@ pub enum Request {
         offset: i64,
         limit: i64,
     },
-    Harnesses,
+    Harnesses {
+        #[serde(default)]
+        refresh: bool,
+    },
     Prs {
         roots: Vec<String>,
         #[serde(default)]

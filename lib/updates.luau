@@ -30,7 +30,7 @@ type Cache = {
 local COMMAND = "tern plugin install github.com/thegeneralist01/tern-projects --force"
 local ENDPOINT = "https://raw.githubusercontent.com/thegeneralist01/tern-projects/main/plugin.toml"
 local KEY = "plugin-updates:v1"
-local CHECK_INTERVAL = 6 * 60 * 60
+local CHECK_INTERVAL = 15 * 60
 local INSTALL_SECONDS = 120
 local MAX_METADATA = 65536
 local state: State = { status = "idle", current_version = "unknown", automatic = true, auto_install = false, install_blocked = false, command = COMMAND }

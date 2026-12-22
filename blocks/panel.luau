@@ -750,6 +750,27 @@ local function open_chat(s: any, cwd: string, command: string, resuming: boolean
 	if placement == "window" then open_in_window()
 	else chat_launch.open(s.cx.pane, cwd, command, placement, resuming, function() return live(s) end, open_in_window) end
 end
+-- A custom OMP wrapper (for example `omp-astra`) selected as the default also
+-- resumes OMP chats, so wrapper overlays and profiles are not silently dropped.
+local function resume_command(s: any, chat: any): string?
+	local command = chat.resume and chat.resume.command
+	if type(command) ~= "string" or command == "" then return command end
+	if chat.agent == "omp" and string.sub(command, 1, 4) == "omp " then
+		local default = s.settings.default_harness
+		local id = if type(default) == "string" then string.match(default, "^custom:(.+)$") else nil
+		local list = if type(s.settings.custom_commands) == "table" then s.settings.custom_commands else {}
+		local custom_command
+		for _, c in list do if id and c.id == id then custom_command = c.command; break end end
+		if type(custom_command) == "string" and custom_command ~= "" then
+			local token = string.match(custom_command, "^%S+") or ""
+			local base = string.match(token, "([^/\\]+)$") or token
+			if string.find(base, "^omp") then
+				return custom_command .. string.sub(command, 4)
+			end
+		end
+	end
+	return command
+end
 local function resume(s: any, chat: any)
 	local r = chat.resume
 	if not r then return end
@@ -768,7 +789,7 @@ local function resume(s: any, chat: any)
 			if result.status ~= 0 then toast(s, "error", "Couldn't resume chat", if result.stderr ~= "" then result.stderr else result.stdout) end
 		end)
 	elseif r.command and r.command ~= "" then
-		open_chat(s, chat.cwd or "", r.command, true)
+		open_chat(s, chat.cwd or "", resume_command(s, chat) or r.command, true)
 	end
 end
 -- A live agent pane already showing this chat (same folder and title).
@@ -992,7 +1013,7 @@ local function browser_query(s: any)
 	end)
 end
 local launch_plan: (any, string, boolean) -> ()
-local harness_picker: (any, string) -> ()
+local harness_picker: (any, string, boolean?) -> ()
 local custom_commands_picker: (any) -> ()
 local custom_command_picker: (any, string?, string?, boolean?) -> ()
 local start_launch: (any, boolean) -> ()
@@ -1357,7 +1378,7 @@ local function custom_command_id(commands: {any}, base: string): string
 	while used[id] do n += 1; id = slug .. "-" .. tostring(n) end
 	return id
 end
-harness_picker = function(s: any, purpose: string)
+harness_picker = function(s: any, purpose: string, refresh: boolean?)
 	local default = s.settings.default_harness
 	local is_default = purpose == "default"
 	local where = launch_label(s)
@@ -1385,7 +1406,7 @@ harness_picker = function(s: any, purpose: string)
 	local p = s.picker
 	if not is_default and s.default_unavailable then p.subtitle = s.default_unavailable end
 	if not is_default then begin_launch_wait(s, "harnesses") end
-	request(s, {op = "harnesses"}, function(data)
+	request(s, {op = "harnesses", refresh = refresh == true}, function(data)
 		if s.picker ~= p then return end
 		end_launch_wait(s)
 		local items = {}
@@ -1428,7 +1449,7 @@ harness_picker = function(s: any, purpose: string)
 			})
 		end
 		table.insert(items, {
-			id = "add-custom", label = "Add custom command…", detail = "Create a named command like omp-astra",
+			id = "add-custom", label = "Add custom command…", detail = "Create a named command like omp-astra or an OMP wrapper",
 			icon = "plus", group = "Custom",
 		})
 		installed = true
@@ -2059,7 +2080,7 @@ local function picker_action(s: any, act: string?)
 		return
 	end
 	if act == "retry-harnesses" and (p.kind == "harness" or p.kind == "default-harness") then
-		harness_picker(s, p.data.purpose)
+		harness_picker(s, p.data.purpose, true)
 		return
 	end
 	local it = picker.selected_item(p)
@@ -3012,7 +3033,7 @@ local function updates_view(s: any): any
 		setting_row("update-version", false, "Installed version", "Projects plugin on this machine.", c.note(snapshot.current_version)),
 		setting_row("update-latest", false, "Latest version", if snapshot.checked_at then "Checked " .. fmt.ago(snapshot.checked_at * 1000) else "No completed check yet.",
 			c.note(snapshot.latest_version or "Not checked")),
-		setting_row("update-auto", f == "update-auto", "Automatic checks", "At startup and every 6 hours.",
+		setting_row("update-auto", f == "update-auto", "Automatic checks", "At startup and every 15 minutes.",
 			if busy then c.button(if snapshot.automatic then "On" else "Off", nil, {size = "sm", disabled = true, focused = f == "update-auto"})
 			else c.seg({{id = "on", label = "On"}, {id = "off", label = "Off"}}, automatic, "update-auto", {size = "sm", focused = if f == "update-auto" then automatic else nil})),
 		setting_row("update-auto-install", f == "update-auto-install", "Automatic installation",

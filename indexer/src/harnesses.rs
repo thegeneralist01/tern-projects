@@ -14,10 +14,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PROBE_BYTES: u64 = 512 * 1024;
+const HARNESS_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const OMP_OVERLAY: &[u8] = b"autoResume: false\n";
 const HARNESSES: [(&str, &str); 6] = [
     ("omp", "OMP"),
@@ -196,27 +197,118 @@ pub fn native_delete_executable(home: &Path, harness: &str) -> Result<PathBuf> {
     Ok(executable.path)
 }
 
-pub fn list(home: &Path) -> Result<Value> {
-    let harnesses: Vec<Value> = HARNESSES.iter().map(|&(id, name)| {
-        match discover(home, id) {
-            Ok(Some(executable)) => {
-                let multi_root = executable.multi_root();
-                json!({
-                    "id": id, "label": name, "path": executable.path,
-                    "installed": true, "multi_root": multi_root,
-                    "reason": if multi_root { None } else { Some("Additional folders are not supported by this detected CLI; primary-folder-only launch requires confirmation.") }
-                })
-            }
-            Ok(None) => json!({
-                "id": id, "label": name, "path": null, "installed": false,
-                "multi_root": false, "reason": format!("{} CLI was not found in PATH or the supported installation directories", name)
-            }),
-            Err(error) => json!({
-                "id": id, "label": name, "path": null, "installed": false,
-                "multi_root": false, "reason": error.to_string()
-            }),
+fn harness_cache_path(db_path: &Path) -> PathBuf {
+    db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .join("harnesses-cache.json")
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn current_path_env() -> String {
+    env::var("PATH").unwrap_or_default()
+}
+
+fn read_harness_cache(path: &Path, home: &Path) -> Option<Vec<Value>> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() > MAX_PROBE_BYTES as usize {
+        return None;
+    }
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    if value.get("schema").and_then(Value::as_u64) != Some(1) {
+        return None;
+    }
+    let checked_at = value.get("checked_at").and_then(Value::as_u64)?;
+    let now = now_secs();
+    if checked_at > now.saturating_add(60) || now.saturating_sub(checked_at) > HARNESS_CACHE_TTL.as_secs() {
+        return None;
+    }
+    if value.get("home").and_then(Value::as_str) != Some(home.to_string_lossy().as_ref()) {
+        return None;
+    }
+    if value.get("path").and_then(Value::as_str) != Some(current_path_env().as_str()) {
+        return None;
+    }
+    let harnesses = value.get("harnesses")?.as_array()?.clone();
+    if harnesses.is_empty() || harnesses.len() != HARNESSES.len() {
+        return None;
+    }
+    Some(harnesses)
+}
+
+fn write_harness_cache(path: &Path, home: &Path, harnesses: &[Value]) {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
         }
-    }).collect();
+    }
+    let payload = json!({
+        "schema": 1,
+        "checked_at": now_secs(),
+        "home": home.to_string_lossy(),
+        "path": current_path_env(),
+        "harnesses": harnesses,
+    });
+    if let Ok(bytes) = serde_json::to_vec(&payload) {
+        let _ = fs::write(path, bytes);
+    }
+}
+
+fn harness_entry(home: &Path, id: &str, name: &str) -> Value {
+    match discover(home, id) {
+        Ok(Some(executable)) => {
+            let multi_root = executable.multi_root();
+            json!({
+                "id": id, "label": name, "path": executable.path,
+                "installed": true, "multi_root": multi_root,
+                "reason": if multi_root { None } else { Some("Additional folders are not supported by this detected CLI; primary-folder-only launch requires confirmation.") }
+            })
+        }
+        Ok(None) => json!({
+            "id": id, "label": name, "path": null, "installed": false,
+            "multi_root": false, "reason": format!("{} CLI was not found in PATH or the supported installation directories", name)
+        }),
+        Err(error) => json!({
+            "id": id, "label": name, "path": null, "installed": false,
+            "multi_root": false, "reason": error.to_string()
+        }),
+    }
+}
+
+/// List harness availability for the picker. Discovery probes can be slow, so
+/// a short-lived cache keeps reopening New chat instant; launch plans still
+/// verify the selected CLI live.
+pub fn list(db_path: &Path, home: &Path, refresh: bool) -> Result<Value> {
+    let cache_path = harness_cache_path(db_path);
+    if !refresh {
+        if let Some(cached) = read_harness_cache(&cache_path, home) {
+            return Ok(json!({"harnesses": cached}));
+        }
+    }
+    let harnesses: Vec<Value> = std::thread::scope(|scope| {
+        let handles: Vec<_> = HARNESSES
+            .iter()
+            .map(|&(id, name)| scope.spawn(move || (id, name, harness_entry(home, id, name))))
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| match handle.join() {
+                Ok((_, _, value)) => value,
+                Err(_) => json!({
+                    "id": "unknown", "label": "Harness", "path": null, "installed": false,
+                    "multi_root": false, "reason": "Harness check failed"
+                }),
+            })
+            .collect()
+    });
+    write_harness_cache(&cache_path, home, &harnesses);
     Ok(json!({"harnesses": harnesses}))
 }
 
@@ -873,6 +965,24 @@ mod tests {
             "& 'C:\\Program Files\\Codex\\codex.exe' '--cd' 'C:\\work\\it''s $(Remove-Item *) & 中文🦀'; exit $LASTEXITCODE");
         assert!(powershell_encoded_script(&["bad\npath".to_owned()]).is_err());
         assert!(powershell_encoded_script(&["bad\0path".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn harness_cache_round_trips_and_ignores_stale_entries() {
+        let data = tempfile::tempdir().unwrap();
+        let db = data.path().join("index.sqlite");
+        let home = data.path();
+        let entries: Vec<Value> = HARNESSES
+            .iter()
+            .map(|&(id, _)| json!({"id": id, "installed": true}))
+            .collect();
+        let path = harness_cache_path(&db);
+        write_harness_cache(&path, home, &entries);
+        assert_eq!(read_harness_cache(&path, home).unwrap(), entries);
+        let mut payload: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        payload["checked_at"] = json!(0);
+        fs::write(&path, serde_json::to_vec(&payload).unwrap()).unwrap();
+        assert!(read_harness_cache(&path, home).is_none());
     }
 
     #[test]
