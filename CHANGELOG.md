@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## [0.2.24] — 2026-12-22
+
+### Added
+- **Fuzzy harness picker search**: type to filter and rank harnesses and custom commands in the New chat / Default harness picker; arrow keys move, Enter starts the selected harness.
+
 ## [0.2.23] — 2026-12-22
 
 ### Added
