@@ -2,6 +2,13 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## [0.2.25] — 2026-12-23
+
+### Fixed
+- **Sidebar stays put on tab switches**: each open local tab now keeps its own Projects panel at the saved width and share instead of moving one panel between tabs and stepping the split with repeated resizes. Terminals and agent panes keep their width when switching tabs; a dragged divider propagates to other tabs, and search mode and query follow across tabs.
+- **Rapid sidebar toggling no longer jams closed**: window-owned sidebar state (`open`, width, share) now lives in `<data>/sidebar-window.json` instead of sharing `kv.json` with the panel VM, preventing stale writes from resurrecting `open=false`. Old KV values migrate once, and panel width settles from the block's reported columns.
+- **Sidebar cleanup**: closing a panel now unmounts it cleanly so late backend replies no longer throw; remote-host tabs are ignored when creating panels, and hiding or closing a panel hides it across all local tabs.
+
 ## [0.2.24] — 2026-12-22
 
 ### Added
