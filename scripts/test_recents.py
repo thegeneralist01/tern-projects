@@ -63,6 +63,12 @@ local function answer(job)
     if p.op == "snapshot" then
         if snapshot_error then job.cb(nil, snapshot_error); return end
         job.cb({projects = projects, settings = snapshot_settings, pinned = {}, recent = if p.recent_cwd then table.clone(scoped_recent) else table.clone(global_recent)}, nil)
+    elseif p.op == "harnesses" then
+        job.cb({harnesses = {
+            {id = "omp", label = "OMP", installed = true},
+            {id = "claude", label = "Claude Code", installed = true},
+            {id = "codex", label = "Codex", installed = true},
+        }}, nil)
     else
         job.cb({}, nil)
     end
@@ -252,6 +258,17 @@ action(omp_panel, "reload"); flush()
 omp_panel.sel = "recent:omp-1"
 action(omp_panel, "resume"); flush()
 check(launched[#launched].command == "omp --resume '/tmp/omp.jsonl'", "built-in OMP default keeps the plain resume command")
+-- The harness picker is searchable from the keyboard.
+action(retargeted, "default-picker"); flush()
+check(retargeted.picker and retargeted.picker.kind == "default-harness", "default-picker opens the harness picker")
+check(retargeted.picker.query ~= nil, "the harness picker has a search field")
+local view = modules.picker.view(retargeted.picker)
+check(view.props.query ~= nil and view.props.placeholder == "Search harnesses", "the picker view renders the search field")
+panel.key(retargeted, {name = "c", text = "c"}, cx)
+panel.key(retargeted, {name = "l", text = "l"}, cx)
+local picked = modules.picker.selected_item(retargeted.picker)
+check(picked and picked.id == "claude", "typing fuzzy-filters harnesses and selects the best match")
+panel.key(retargeted, {name = "escape"}, cx)
 print("Recents scope: " .. tostring(assertions) .. " assertions passed (no model or network)")
 '''
     names = ("textfield", "fmt", "input", "ui", "project-editor", "picker", "resume", "chat-launch", "workspaces", "sidebar-view", "panel")
