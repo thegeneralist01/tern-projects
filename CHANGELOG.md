@@ -1,6 +1,15 @@
 # Changelog
 
-All notable changes to `tern-projects` will be documented in this file.
+ All notable changes to `tern-projects` will be documented in this file.
+
+## [0.2.23] — 2026-12-22
+
+### Added
+- **Cached harness checks**: the New chat harness picker probes installed CLIs in parallel and caches the result for five minutes (`<data>/harnesses-cache.json`, keyed by home + `PATH`). **Retry tool check** bypasses the cache; launch still verifies the chosen CLI live.
+- **Custom OMP wrappers on resume**: when the default harness is a custom OMP command (for example `omp-astra --profile work`), resuming an OMP chat uses that wrapper prefix instead of plain `omp`.
+
+### Changed
+- **Faster update checks**: automatic plugin update checks now run every 15 minutes instead of every 6 hours. Automatic installation remains opt-in; with it enabled, new releases land while Tern is running.
 
 ## [0.2.22] — 2026-12-22
 
