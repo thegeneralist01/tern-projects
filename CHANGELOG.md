@@ -2,6 +2,15 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## [0.2.27] — 2026-12-23
+
+### Added
+- **Follows Tern's language**: Projects now uses Tern's configured language, with English and Simplified Chinese translations for the panel, dialogs, menus, commands and plugin metadata. Open pickers and dialogs update without losing input or selection, and saved update messages use the active language.
+- Thanks to [@zeroxsama](https://github.com/zeroxsama) for [PR #24](https://github.com/thegeneralist01/tern-projects/pull/24).
+
+### Fixed
+- **Sidebar works on remote hosts**: opening Projects on a remote-host tab no longer fails with "Local host required". The sidebar follows tabs of the current host and creates its panel there; each remote host needs `tern-projects` installed there too, and Projects shows the install command if its host half is missing. Remote panel widths are requested from that host's host half, and hiding or closing the sidebar closes panels across hosts.
+
 ## [0.2.26] — 2026-12-23
 
 ### Fixed
