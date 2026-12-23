@@ -22,6 +22,7 @@ Prerequisites: Tern, stable Rust, and the check tools listed below. Run commands
 cargo test --locked --manifest-path indexer/Cargo.toml # Backend unit and integration tests
 cargo clippy --locked --manifest-path indexer/Cargo.toml --all-targets -- -D clippy::correctness -D clippy::suspicious
 python3 scripts/check-luau.py                          # Requires luau-compile 0.745
+python3 scripts/test_i18n.py                           # Requires Luau CLI 0.745; catalog parity + locale adaptation
 python3 scripts/test_chat_launch.py                    # Requires Luau CLI 0.745
 python3 scripts/test_recents.py                        # Requires Luau CLI 0.745; Recents scope, no model
 python3 scripts/test_follow_cwd.py                   # Requires Luau CLI 0.745; panel folder follows the tab's terminal, no window
@@ -57,7 +58,8 @@ tern plugin reload                                   # Reload plugin in running 
 | `lib/follow-cwd.luau` | Window-only: per-tab last focused terminal/agent, pushes its folder to the tab's panels; `follow?` route for Refresh. |
 | `lib/workspaces.luau`, `lib/workspace-agents.luau`, `indexer/src/workspaces.rs` | Optional OVNFS view, lazy window agent bridge, guarded checkout operations. |
 | `lib/input.luau`, `lib/textfield.luau` | Shortcuts, UTF-16 native edits, UTF-8 text fields. |
-| `lib/ui.luau`, `lib/picker.luau`, `lib/project-editor.luau`, `lib/fmt.luau` | Shared widgets, selection sheets, project drafts/directory browser, formatting. |
+| `lib/ui.luau`, `lib/picker.luau`, `lib/project-editor.luau`, `lib/fmt.luau`, `lib/i18n.luau` | Shared widgets, selection sheets, project drafts/directory browser, formatting, localization wrapper. |
+| `locales/` | Native Tern `tern.i18n` message catalogs (`en.json`, `zh-Hans.json`) including localized manifest metadata. |
 | `indexer/src/main.rs`, `indexer/src/model.rs`, `indexer/src/text.rs`, `indexer/src/git.rs` | CLI entry, data types, quoting/timestamps, Git/worktree resolution. |
 | `indexer/src/db.rs`, `indexer/src/library.rs`, `indexer/src/sessions.rs` | Disposable index, durable library, session projections/scopes/paging. |
 | `indexer/src/transcript.rs` | Read-only chat preview: parses OMP/Claude Code transcripts, condenses tool calls, fits Tern's update budget. |

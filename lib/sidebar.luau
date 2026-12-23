@@ -510,7 +510,7 @@ end
 -- switching the shown panel's mode, and focus it. Used by window commands.
 local function show(cx: any, mode: string?, cwd: string?): number?
 	if not local_host(cx) then
-		cx:toast("error", "Local host required", "Switch to the local host.")
+		cx:toast("error", i18n.t("sidebar.local_host_required", "Local host required"), i18n.t("sidebar.switch_local_host", "Switch to the local host."))
 		return nil
 	end
 	drop_broken(cx)
@@ -523,7 +523,7 @@ local function show(cx: any, mode: string?, cwd: string?): number?
 	end
 	local panel = by_tab[tab]
 	if panel == nil then
-		cx:toast("error", "Projects sidebar unavailable", "This tab cannot show a sidebar.")
+		cx:toast("error", i18n.t("sidebar.unavailable_title", "Projects sidebar unavailable"), i18n.t("sidebar.unavailable_body", "This tab cannot show a sidebar."))
 		return nil
 	end
 	local focused = cx.session:focused()

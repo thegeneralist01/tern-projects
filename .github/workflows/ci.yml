@@ -70,6 +70,8 @@ jobs:
           printf '%s\n' "$TOOL_DIR" "$TOOL_DIR/luau" "$TOOL_DIR/shellcheck-v$SHELLCHECK_VERSION" >> "$GITHUB_PATH"
       - name: Check Luau syntax and strict headers
         run: python3 scripts/check-luau.py
+      - name: Check localization catalogs and runtime adaptation
+        run: python3 scripts/test_i18n.py
       - name: Check chat launch authorization
         run: python3 scripts/test_chat_launch.py
       - name: Check Recents folder scope

@@ -14,7 +14,10 @@ def main() -> int:
     runtime = shutil.which(args.runtime)
     if runtime is None:
         parser.error(f"Luau runtime not found: {args.runtime}")
-    source = (Path(__file__).resolve().parent.parent / "lib/sidebar.luau").read_text()
+    root = Path(__file__).resolve().parent.parent
+    i18n_source = (root / "lib/i18n.luau").read_text(encoding="utf-8")
+    source = (root / "lib/sidebar.luau").read_text(encoding="utf-8")
+    source = source.replace('local i18n = require("./i18n")', f"local i18n = (function()\n{i18n_source}\nend)()", 1)
     fixture = r'''
 local assertions = 0
 local function check(value, message)

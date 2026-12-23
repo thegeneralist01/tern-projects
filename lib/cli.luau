@@ -2,6 +2,7 @@
 -- Helpers for spawning tern-projects and decoding its JSON output.
 
 local backend = require("./backend")
+local i18n = require("./i18n")
 local updates = require("./updates")
 local cli = { status = backend.status, ensure = backend.ensure }
 
@@ -51,7 +52,7 @@ local function spawn(args: { string }, timeout_ms: number, stdin: string?, cb: (
 			end
 			local ok, decoded = pcall(tern.json.decode, result.stdout)
 			if not ok then
-				finish(nil, "JSON decode error: " .. tostring(decoded))
+				finish(nil, i18n.t("cli.json_decode_error", "JSON decode error: {err}", { err = tostring(decoded) }))
 				return
 			end
 			finish(decoded, nil)
@@ -59,7 +60,7 @@ local function spawn(args: { string }, timeout_ms: number, stdin: string?, cb: (
 		if not started then
 			-- A synchronous callback that raised already reported; log that instead of reporting twice.
 			if finished then tern.log.error("Project request callback failed: " .. tostring(startErr))
-			else finish(nil, "Cannot start project backend: " .. tostring(startErr)) end
+			else finish(nil, i18n.t("cli.start_failed", "Cannot start project backend: {err}", { err = tostring(startErr) })) end
 		end
 	end)
 end
@@ -84,7 +85,9 @@ function cli.request(payload: any, cb: (data: any?, err: string?) -> (), should_
 	}
 	spawn({ "library" }, timeouts[payload.op] or 15000, encoded, function(data, err)
 		if payload.op == "delete" and err == "timed out" then
-			err = "Deletion timed out. The original chat may already have been removed; refresh before obtaining a new deletion preview."
+			err = i18n.t("cli.delete_timed_out", "Deletion timed out. The original chat may already have been removed; refresh before obtaining a new deletion preview.")
+		elseif err == "timed out" then
+			err = i18n.t("cli.timed_out", "Request timed out")
 		end
 		cb(data, err)
 	end, should_start, payload.op == "delete")

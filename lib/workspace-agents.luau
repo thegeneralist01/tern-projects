@@ -1,6 +1,7 @@
 --!strict
 -- Window-only bridge. Native Tern agent state, independent of the selected harness.
 local fmt = require("./fmt")
+local i18n = require("./i18n")
 local M = {}
 local KEY = "workspace-results:v1"
 local known: {[string]: any} = {}
@@ -35,9 +36,10 @@ function M.snapshot(cx: any): any
 	if acknowledge(marks, visible, if focused then focused.tab else nil) then tern.kv.set(KEY, marks) end
 	for _, agent in cx.agents:list() do
 		local key = tostring(agent.pane)
-		local row = {pane = agent.pane, cwd = agent.cwd, state = agent.state, live = agent.state ~= "exited", title = "Agent"}
+		local fallback = i18n.t("agent.fallback", "Agent")
+		local row = {pane = agent.pane, cwd = agent.cwd, state = agent.state, live = agent.state ~= "exited", title = fallback}
 		local p = visible[key]
-		if p then row.title = p.title or "Agent"; row.tab = p.tab end
+		if p then row.title = p.title or fallback; row.tab = p.tab end
 		if agent.state ~= "working" and agent.state ~= "waiting_input" and marks[key] then row.state = marks[key].state end
 		known[key] = row
 		rows[key] = row
@@ -46,13 +48,13 @@ function M.snapshot(cx: any): any
 	-- Without a recorded finish event its result is unknown, never inferred from old terminal text.
 	for key, pane in visible do
 		if pane.kind == "agent" and not rows[key] and not marks[key] then
-			rows[key] = {pane = pane.pane, cwd = pane.cwd, state = "idle", live = pane.exited == nil, title = pane.title or "Agent", tab = pane.tab}
+			rows[key] = {pane = pane.pane, cwd = pane.cwd, state = "idle", live = pane.exited == nil, title = pane.title or i18n.t("agent.fallback", "Agent"), tab = pane.tab}
 			known[key] = rows[key]
 		end
 	end
 	for key, mark in marks do
 		if not rows[key] then
-			rows[key] = {pane = mark.pane, cwd = mark.cwd, state = mark.state, live = false, title = mark.title or "Agent", tab = mark.tab}
+			rows[key] = {pane = mark.pane, cwd = mark.cwd, state = mark.state, live = false, title = mark.title or i18n.t("agent.fallback", "Agent"), tab = mark.tab}
 			known[key] = rows[key]
 		end
 	end
@@ -132,7 +134,7 @@ function M.start()
 			for _, row in M.snapshot(cx) do
 				if row.pane == focus then
 					if panes(cx)[tostring(focus)] then cx.layout:focus(focus)
-					else cx:toast("info", "Agent pane is closed", "Its last recorded result is retained in Workspaces.") end
+					else cx:toast("info", i18n.t("workspace_agents.closed_title", "Agent pane is closed"), i18n.t("workspace_agents.closed_body", "Its last recorded result is retained in Workspaces.")) end
 					break
 				end
 			end

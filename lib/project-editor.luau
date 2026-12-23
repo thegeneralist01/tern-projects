@@ -4,6 +4,7 @@
 local tf = require("./textfield")
 local input = require("./input")
 local fmt = require("./fmt")
+local i18n = require("./i18n")
 local c = require("./ui")
 local picker = require("./picker")
 local ui = tern.ui
@@ -162,31 +163,32 @@ function editor.view(d: any, busy: boolean): any
 	local f = d.focus
 	local name_blank = not string.match(d.name.text, "%S")
 	local body: {any} = {}
-	table.insert(body, c.label("Name"))
+	table.insert(body, c.label(i18n.t("editor.name_label", "Name")))
 	table.insert(body, ui.node("input", {
 		key = "name",
 		text = d.name.text,
 		cursor = tf.utf16(d.name),
 		anchor = if d.selected_all then 0 else nil,
-		placeholder = "e.g. Archivr",
-		aria = "Project name",
+		placeholder = i18n.t("editor.name_placeholder", "e.g. Archivr"),
+		aria = i18n.t("editor.name_aria", "Project name"),
 		role = if (d.attempted or d.name_touched) and name_blank then "tern-projects.field-invalid" else "tern-projects.field",
 	}))
-	if (d.attempted or d.name_touched) and name_blank then table.insert(body, c.note("Enter a project name.", "error")) end
+	if (d.attempted or d.name_touched) and name_blank then table.insert(body, c.note(i18n.t("editor.name_required", "Enter a project name."), "error")) end
 
-	local icon_label = "Folder"
-	for _, icon in ICONS do if icon.id == d.icon then icon_label = icon.label end end
-	table.insert(body, c.label("Icon", icon_label))
+	local icon_label = i18n.t("editor.icon.folder", "Folder")
+	for _, icon in ICONS do if icon.id == d.icon then icon_label = i18n.t("editor.icon." .. icon.id, icon.label) end end
+	table.insert(body, c.label(i18n.t("editor.icon_label", "Icon"), icon_label))
 	local tiles = {}
 	for _, icon in ICONS do
+		local label = i18n.t("editor.icon." .. icon.id, icon.label)
 		local cls = "tp-ico"
 		if d.icon == icon.id then cls ..= " on" end
 		if f == "icon=" .. icon.id then cls ..= " kfocus" end
-		table.insert(tiles, ui.el("button", {key = icon.id, class = cls, title = icon.label, aria = icon.label, attrs = {role = "radio", tabindex = if d.icon == icon.id then "0" else "-1", ["aria-checked"] = if d.icon == icon.id then "true" else "false"}, actions = {click = act("icon=" .. icon.id)}}, {ui.node("icon", {name = icon.id})}))
+		table.insert(tiles, ui.el("button", {key = icon.id, class = cls, title = label, aria = label, attrs = {role = "radio", tabindex = if d.icon == icon.id then "0" else "-1", ["aria-checked"] = if d.icon == icon.id then "true" else "false"}, actions = {click = act("icon=" .. icon.id)}}, {ui.node("icon", {name = icon.id})}))
 	end
-	table.insert(body, ui.el("div", {class = "tp-icons", attrs = {role = "radiogroup", ["aria-label"] = "Project icon"}}, tiles))
+	table.insert(body, ui.el("div", {class = "tp-icons", attrs = {role = "radiogroup", ["aria-label"] = i18n.t("editor.icon_group_aria", "Project icon")}}, tiles))
 
-	table.insert(body, c.label("Source folders", if #d.folders > 1 then tostring(#d.folders) .. " folders" else nil))
+	table.insert(body, c.label(i18n.t("editor.source_folders", "Source folders"), if #d.folders > 1 then i18n.plural("editor.folder_count", #d.folders, "{count} folder", "{count} folders") else nil))
 	local rows = {}
 	local remote_count = 0
 	for i, path in d.folders do
@@ -194,42 +196,42 @@ function editor.view(d: any, busy: boolean): any
 		if host then remote_count += 1 end
 		local missing = d.missing and d.missing[path]
 		local icon = if host then "server" elseif missing then "warn" elseif i == 1 then "folder-open" else "folder"
-		local title = if host then "Remote folder on " .. host .. ": " .. tostring(remote_path) elseif missing then path .. " — Folder not found" else path
+		local title = if host then i18n.t("editor.remote_folder_title", "Remote folder on {host}: {path}", { host = host, path = tostring(remote_path) }) elseif missing then i18n.t("editor.missing_folder_title", "{path} — Folder not found", { path = path }) else path
 		local kids: {any} = {
-			ui.node("icon", {name = icon, tone = if missing then "warning" else nil, title = if missing then "Folder not found" elseif host then "Remote folder" else nil}),
+			ui.node("icon", {name = icon, tone = if missing then "warning" else nil, title = if missing then i18n.t("editor.folder_not_found", "Folder not found") elseif host then i18n.t("editor.remote_folder_short", "Remote folder") else nil}),
 			ui.node("text", {text = folder_text(path), truncate = "middle", title = title, role = "tern-projects.path", grow = 1}),
 		}
 		local primary = if i == 1
-			then ui.el("span", {class = "tp-tag", text = "Primary", title = if host then "New chats start here on " .. host else "New chats start here"})
-			else c.icon_button("arrow-up", act("primary=" .. tostring(i)), "Make primary", {variant = "ghost", size = "xs", focused = f == "primary=" .. tostring(i), disabled = busy})
+			then ui.el("span", {class = "tp-tag", text = i18n.t("editor.primary_tag", "Primary"), title = if host then i18n.t("editor.primary_hint_remote", "New chats start here on {host}", { host = host }) else i18n.t("editor.primary_hint_local", "New chats start here")})
+			else c.icon_button("arrow-up", act("primary=" .. tostring(i)), i18n.t("editor.make_primary", "Make primary"), {variant = "ghost", size = "xs", focused = f == "primary=" .. tostring(i), disabled = busy})
 		table.insert(kids, ui.el("div", {class = "tp-folder-slot"}, {primary}))
-		table.insert(kids, c.icon_button("x", act("remove-folder=" .. tostring(i)), "Remove " .. folder_text(path), {variant = "ghost", size = "xs", focused = f == "remove-folder=" .. tostring(i), disabled = busy}))
+		table.insert(kids, c.icon_button("x", act("remove-folder=" .. tostring(i)), i18n.t("editor.remove_folder", "Remove {folder}", { folder = folder_text(path) }), {variant = "ghost", size = "xs", focused = f == "remove-folder=" .. tostring(i), disabled = busy}))
 		table.insert(rows, ui.el("div", {key = path, class = "tp-folder" .. (if i == 1 then " primary" else "")}, kids))
 	end
 	if #d.folders == 0 then
 		table.insert(rows, ui.el("div", {class = "tp-folder empty" .. (if d.attempted then " invalid" else "")}, {
 			ui.node("icon", {name = "folder-plus"}),
-			ui.el("span", {class = "tp-folder-empty", text = "Add the folder where this project's chats run."}),
+			ui.el("span", {class = "tp-folder-empty", text = i18n.t("editor.empty_folders", "Add the folder where this project's chats run.")}),
 		}))
 	end
 	table.insert(body, ui.el("div", {class = "tp-folders"}, rows))
 	if #d.folders > 0 then
-		local note = "New chats start in the primary folder. Chats from " .. (if #d.folders == 1 then "this folder" else "these folders") .. ", including subfolders, appear here."
-		if remote_count > 0 then note ..= " Remote folders open chats on their host over SSH." end
+		local note = if #d.folders == 1 then i18n.t("editor.folders_note_one", "New chats start in the primary folder. Chats from this folder, including subfolders, appear here.") else i18n.t("editor.folders_note_many", "New chats start in the primary folder. Chats from these folders, including subfolders, appear here.")
+		if remote_count > 0 then note ..= i18n.t("editor.folders_note_remote", " Remote folders open chats on their host over SSH.") end
 		table.insert(body, c.note(note))
 	end
 	table.insert(body, ui.el("div", {class = "tp-row"}, {
-		c.button("Add folder…", act("add-folder"), {icon = "plus", size = "sm", focused = f == "add-folder", disabled = busy}),
-		c.button("Add remote folder…", act("add-remote-folder"), {icon = "server", size = "sm", focused = f == "add-remote-folder", disabled = busy}),
+		c.button(i18n.t("editor.add_folder_btn", "Add folder…"), act("add-folder"), {icon = "plus", size = "sm", focused = f == "add-folder", disabled = busy}),
+		c.button(i18n.t("editor.add_remote_folder_btn", "Add remote folder…"), act("add-remote-folder"), {icon = "server", size = "sm", focused = f == "add-remote-folder", disabled = busy}),
 	}))
 	if d.error then table.insert(body, c.banner("editor-error", "error", "warn", d.error)) end
-	local save_label = if d.id then "Save changes" else "Create project"
+	local save_label = if d.id then i18n.t("editor.save_changes", "Save changes") else i18n.t("editor.create_project", "Create project")
 	local footer = c.footer({
-		c.button("Cancel", act("cancel"), {variant = "ghost", focused = f == "cancel", disabled = busy}),
+		c.button(i18n.t("common.cancel", "Cancel"), act("cancel"), {variant = "ghost", focused = f == "cancel", disabled = busy}),
 		c.grow(),
-		c.button(if busy then "Saving…" else save_label, act("save"), {variant = "primary", focused = f == "save", disabled = busy or not editor.valid(d), title = if editor.valid(d) then "⌘⏎" else "Add a name and at least one folder"}),
+		c.button(if busy then i18n.t("common.saving", "Saving…") else save_label, act("save"), {variant = "primary", focused = f == "save", disabled = busy or not editor.valid(d), title = if editor.valid(d) then (if tern.runtime.os == "macos" then "⌘⏎" else "Ctrl+Enter") else i18n.t("editor.save_disabled_title", "Add a name and at least one folder")}),
 	})
-	return ui.node("overlay", {key = "editor", modal = true, size = "md", head = if d.id then "Edit project" else "Create project", role = "tern-projects.dialog"}, {
+	return ui.node("overlay", {key = "editor", modal = true, size = "md", head = if d.id then i18n.t("editor.edit_project", "Edit project") else i18n.t("editor.create_project", "Create project"), role = "tern-projects.dialog"}, {
 		ui.el("div", {key = "form", class = "tp-form"}, body),
 		footer,
 	})
@@ -255,14 +257,14 @@ function editor.open_browser(d: any, start: string?)
 	}
 	b.picker = picker.new({
 		kind = "folder",
-		title = if d.launch_only then "New chat" else "Add folder",
-		subtitle = if d.launch_only then "Choose a starting folder" elseif string.match(d.name.text, "%S") then "To " .. d.name.text else "Choose a source folder",
+		title = if d.launch_only then i18n.t("editor.browser_title_launch", "New chat") else i18n.t("editor.browser_title_add", "Add folder"),
+		subtitle = if d.launch_only then i18n.t("editor.browser_subtitle_launch", "Choose a starting folder") elseif string.match(d.name.text, "%S") then i18n.t("editor.browser_subtitle_named", "To {name}", { name = d.name.text }) else i18n.t("editor.browser_subtitle_default", "Choose a source folder"),
 		icon = "folder-plus",
-		noun = "folders",
+		noun = i18n.t("editor.browser_noun", "folders"),
 		search = true,
 		query = if start then fmt.path(start) else "",
 		filter = false,
-		placeholder = "Type a path, like ~/work/app",
+		placeholder = i18n.t("editor.browser_placeholder", "Type a path, like ~/work/app"),
 		state = "loading",
 		items = {},
 		actions = {},
@@ -294,15 +296,15 @@ function editor.sync_browser(d: any)
 	local q = string.lower(b.filter or "")
 	local items = {}
 	if q == "" and b.listing then
-		table.insert(items, {id = "use:" .. b.listing, label = "Use “" .. fmt.basename(fmt.path(b.listing)) .. "”", detail = fmt.path(b.listing), icon = "check", data = {path = b.listing, use = true}})
+		table.insert(items, {id = "use:" .. b.listing, label = i18n.t("editor.browser_use", "Use “{name}”", { name = fmt.basename(fmt.path(b.listing)) }), detail = fmt.path(b.listing), icon = "check", data = {path = b.listing, use = true}})
 	end
-	if q == "" and b.parent then table.insert(items, {id = "parent:" .. b.parent, label = "Parent folder", detail = fmt.path(b.parent), icon = "arrow-up", data = {path = b.parent, parent = true}}) end
+	if q == "" and b.parent then table.insert(items, {id = "parent:" .. b.parent, label = i18n.t("editor.browser_parent", "Parent folder"), detail = fmt.path(b.parent), icon = "arrow-up", data = {path = b.parent, parent = true}}) end
 	local matches = {}
 	for _, entry in b.entries do
 		local name = string.lower(entry.name)
 		local prefix = q == "" or string.sub(name, 1, #q) == q
 		if prefix or string.find(name, q, 1, true) then
-			table.insert(matches, {id = "dir:" .. entry.path, label = entry.name, icon = "folder", tone = if string.sub(entry.name, 1, 1) == "." then "muted" else nil, detail = if table.find(d.folders, entry.path) then "In project" else nil, data = entry, prefix = prefix})
+			table.insert(matches, {id = "dir:" .. entry.path, label = entry.name, icon = "folder", tone = if string.sub(entry.name, 1, 1) == "." then "muted" else nil, detail = if table.find(d.folders, entry.path) then i18n.t("editor.browser_in_project", "In project") else nil, data = entry, prefix = prefix})
 		end
 	end
 	table.sort(matches, function(a, b)
@@ -315,14 +317,14 @@ function editor.sync_browser(d: any)
 	end)
 	for _, it in matches do table.insert(items, it) end
 	if q == "" and #b.entries < b.total then
-		table.insert(items, {id = "more", label = "Show more folders", detail = tostring(b.total - #b.entries) .. " more", icon = "more"})
+		table.insert(items, {id = "more", label = i18n.t("editor.browser_show_more", "Show more folders"), detail = i18n.t("editor.browser_more_detail", "{count} more", { count = b.total - #b.entries }), icon = "more"})
 	end
 	p.items = items
 	p.state = if b.error then "error" elseif not b.loaded then "loading" else "ready"
 	p.message = if b.error and string.find(string.lower(b.error), "not an existing directory", 1, true)
-		then "No folder at " .. p.query.text .. ". Check the path or choose a parent folder."
+		then i18n.t("editor.browser_not_found", "No folder at {path}. Check the path or choose a parent folder.", { path = p.query.text })
 		else b.error
-	p.empty = if q ~= "" then "No folders match “" .. b.filter .. "”" else "No subfolders"
+	p.empty = if q ~= "" then i18n.t("editor.browser_empty_filter", "No folders match “{filter}”", { filter = b.filter }) else i18n.t("editor.browser_empty", "No subfolders")
 	picker.settle(p)
 	-- Both the primary action and keyboard acceptance use the highlighted row only.
 	local sel = picker.selected_item(p)
@@ -331,9 +333,9 @@ function editor.sync_browser(d: any)
 	local exists = b.target ~= nil and table.find(d.folders, b.target) ~= nil
 	local name = if b.target then fmt.basename(fmt.path(b.target)) else nil
 	p.actions = {
-		{id = "close", label = if d.launch_only then "Cancel" else "Back", keys = {"esc"}},
-		{id = "go", label = if sel and sel.data and sel.data.use then "Use this folder" elseif sel and sel.id == "more" then "Show more" else "Open folder", keys = {"enter"}, disabled = b.busy or b.error ~= nil or not sel},
-		{id = "add", label = if exists then "Already in project" elseif name then (if d.launch_only then "Start in “" else "Add “") .. name .. "”" else (if d.launch_only then "Start here" else "Add folder"), keys = {if tern.runtime.os == "macos" then "cmd+enter" else "ctrl+enter"}, primary = true, disabled = (b.target == nil or exists)},
+		{id = "close", label = if d.launch_only then i18n.t("common.cancel", "Cancel") else i18n.t("common.back", "Back"), keys = {"esc"}},
+		{id = "go", label = if sel and sel.data and sel.data.use then i18n.t("editor.browser_go_use", "Use this folder") elseif sel and sel.id == "more" then i18n.t("editor.browser_go_more", "Show more") else i18n.t("editor.browser_go_open", "Open folder"), keys = {"enter"}, disabled = b.busy or b.error ~= nil or not sel},
+		{id = "add", label = if exists then i18n.t("editor.browser_add_exists", "Already in project") elseif name then (if d.launch_only then i18n.t("editor.browser_add_launch_named", "Start in “{name}”", { name = name }) else i18n.t("editor.browser_add_named", "Add “{name}”", { name = name })) else (if d.launch_only then i18n.t("editor.browser_add_launch", "Start here") else i18n.t("editor.browser_add", "Add folder")), keys = {if tern.runtime.os == "macos" then "cmd+enter" else "ctrl+enter"}, primary = true, disabled = (b.target == nil or exists)},
 	}
 end
 

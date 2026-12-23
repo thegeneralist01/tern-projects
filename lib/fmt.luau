@@ -1,6 +1,7 @@
 --!strict
 -- Formatting helpers: ages, agent labels/icons, percent-encoding, snippet spans.
 
+local i18n = require("./i18n")
 local fmt = {}
 
 local MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
@@ -10,31 +11,29 @@ function fmt.age(ms: number): string
 	local now = os.time()
 	local diff = now * 1000 - ms
 	if diff < 60000 then
-		return "now"
+		return i18n.t("time.now", "now")
 	elseif diff < 3600000 then
-		return math.floor(diff / 60000) .. "m"
+		return i18n.t("time.min_short", "{n}m", { n = math.floor(diff / 60000) })
 	elseif diff < 86400000 then
-		return math.floor(diff / 3600000) .. "h"
+		return i18n.t("time.hour_short", "{n}h", { n = math.floor(diff / 3600000) })
 	elseif diff < 604800000 then
-		return math.floor(diff / 86400000) .. "d"
+		return i18n.t("time.day_short", "{n}d", { n = math.floor(diff / 86400000) })
 	end
 	local t = os.date("*t", math.floor(ms / 1000)) :: any
 	local this_year = (os.date("*t", now) :: any).year
-	if t.year == this_year then return MONTHS[t.month] .. " " .. t.day end
-	return MONTHS[t.month] .. " " .. t.year
+	local month = i18n.t("time.months." .. tostring(t.month), MONTHS[t.month])
+	if t.year == this_year then return i18n.t("time.date_md", "{month} {day}", { month = month, day = t.day }) end
+	return i18n.t("time.date_my", "{month} {year}", { month = month, year = t.year })
 end
 
 -- Long relative time for sentences: "just now", "5 minutes ago", "on Mar 2".
 function fmt.ago(ms: number): string
 	local diff = os.time() * 1000 - ms
-	if diff < 60000 then return "just now" end
-	local function unit(n: number, word: string): string
-		return tostring(n) .. " " .. word .. (if n == 1 then "" else "s") .. " ago"
-	end
-	if diff < 3600000 then return unit(math.floor(diff / 60000), "minute") end
-	if diff < 86400000 then return unit(math.floor(diff / 3600000), "hour") end
-	if diff < 604800000 then return unit(math.floor(diff / 86400000), "day") end
-	return "on " .. fmt.age(ms)
+	if diff < 60000 then return i18n.t("time.just_now", "just now") end
+	if diff < 3600000 then return i18n.plural("time.min_ago", math.floor(diff / 60000), "{count} minute ago", "{count} minutes ago") end
+	if diff < 86400000 then return i18n.plural("time.hour_ago", math.floor(diff / 3600000), "{count} hour ago", "{count} hours ago") end
+	if diff < 604800000 then return i18n.plural("time.day_ago", math.floor(diff / 86400000), "{count} day ago", "{count} days ago") end
+	return i18n.t("time.on_date", "on {date}", { date = fmt.age(ms) })
 end
 
 function fmt.plural(n: number, one: string, many: string?): string
@@ -71,8 +70,8 @@ function fmt.agent_label(agent: string): string
 	elseif agent == "pi" then return "Pi"
 	elseif agent == "opencode" then return "OpenCode"
 	elseif agent == "cursor" then return "Cursor"
-	elseif agent == "custom" then return "Custom command"
-	elseif agent == "terminal" then return "Terminal"
+	elseif agent == "custom" then return i18n.t("agent.custom", "Custom command")
+	elseif agent == "terminal" then return i18n.t("agent.terminal", "Terminal")
 	else return agent end
 end
 

@@ -3,6 +3,7 @@
 -- finished) to every Projects panel in this window. Independent of the
 -- Workspaces bridge, which only publishes after OVNFS is detected.
 local open_chats = require("./open-chats")
+local i18n = require("./i18n")
 local M = {}
 local KIND = "tern-projects.panel"
 local SINCE_KEY = "live-since:v1"
@@ -237,7 +238,7 @@ function M.start()
 		local pane = tonumber(string.match(link.url, "^tern%-projects://focus%?pane=(%d+)$") or "")
 		if pane then
 			if not M.focus(cx, pane) then
-				cx:toast("info", "Agent is in another session", "Switch to its session to focus it.")
+				cx:toast("info", i18n.t("live_agents.other_session_title", "Agent is in another session"), i18n.t("live_agents.other_session_body", "Switch to its session to focus it."))
 			end
 			return {handled = true}
 		end

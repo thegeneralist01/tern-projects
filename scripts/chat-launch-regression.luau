@@ -22,6 +22,7 @@ local function fixture()
 		local source = sources[name]
 		local chunk = assert(loadstring(source, name))
 		local environment = setmetatable({tern = fake, os = {time = function() return f.now end}, require = function(path)
+			if path == "./lib/i18n" or path == "../lib/i18n" or path == "./i18n" then return load("lib/i18n") end
 			if path == "./lib/resume" or path == "./resume" then return load("lib/resume") end
 			if path == "../lib/chat-launch" then return load("lib/chat-launch") end
 			if path == "../lib/workspaces" then return load("lib/workspaces") end
