@@ -29,16 +29,26 @@ local function session_of(cx: any, pane: number, tabs: {[number]: any}): (number
 	return tab.session, tab
 end
 
-local function looks_like_chat(p: any): boolean
-	local line = string.lower((p.running and p.running.line) or "")
-	if line == "" then return false end
-	local base = string.match(line, "([^/\\]+)$") or line
-	for _, h in HARNESSES do
-		if base == h or line == h or string.find(line, "^" .. h .. " ") or string.find(line, "[/\\]" .. h .. " ") then return true end
+local function terminal_command(p: any): string?
+	local line = p.running and p.running.line
+	if not line then return nil end
+	-- A trailing space gives a command with no arguments the same token boundary.
+	line = string.lower(line) .. " "
+	-- Allow unquoted C:\Program Files\...\agy.exe, but stop at an earlier
+	-- file extension or an argument starting with a flag or path separator.
+	local command = string.match(line, '^%s*([a-z]:[/\\][^:"|<>%c]-%.exe)%s')
+	if not command or string.find(command, "%.%w+%s") or string.find(command, "%s[./\\%-]") then
+		command = string.match(line, '^%s*"([^"]+)"%s')
+			or string.match(line, "^%s*'([^']+)'%s")
+			or string.match(line, "^%s*([^%s\"']+)%s")
 	end
+	if not command then return nil end
+	local base = string.match(command, "([^/\\]+)$")
+	if not base then return nil end
+	local name = string.gsub(base, "%.exe$", "")
 	-- Custom OMP wrappers/profiles such as omp-astra run as ordinary terminals.
-	if string.find(base, "^omp%-") or string.find(line, "^omp%-") then return true end
-	return false
+	if table.find(HARNESSES, name) or string.find(name, "^omp%-") then return name end
+	return nil
 end
 
 -- Open chat panes in this window, in tab/pane order.
@@ -75,8 +85,10 @@ function M.list(cx: any): {any}
 		add(a.pane, a.state, a.command, a.model, a.last_message)
 	end
 	for _, p in cx.session:panes() do
-		if not seen[p.pane] and not p.parked and (p.kind == "agent" or (p.block == nil and looks_like_chat(p))) then
-			add(p.pane, if p.busy then "working" else "idle", nil, nil, nil)
+		if seen[p.pane] or p.parked then continue end
+		local command = if p.block == nil then terminal_command(p) else nil
+		if p.kind == "agent" or command then
+			add(p.pane, nil, command, nil, nil)
 		end
 	end
 	table.sort(out, function(a, b) return (a.order or 0) < (b.order or 0) end)
