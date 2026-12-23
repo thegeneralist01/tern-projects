@@ -2,6 +2,16 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## [0.2.28] — 2026-12-23
+
+### Added
+- **Antigravity CLI support**: choose `agy` for New chat or as the default harness, launch multi-folder projects, resume chats, search local CLI history, and see running chats in Open chats. History indexing is read-only and excludes desktop-only, child, and archived conversations.
+- Thanks to [@TodoSomeThingM](https://github.com/TodoSomeThingM) for [PR #27](https://github.com/thegeneralist01/tern-projects/pull/27).
+
+### Fixed
+- **Windows Open chats**: ordinary terminals running `.exe` harness commands are now recognized, including commands with arguments and full or quoted executable paths.
+- **Antigravity search stays current**: resuming a chat refreshes its indexed messages even when the CLI rewrites existing history entries.
+
 ## [0.2.27] — 2026-12-23
 
 ### Added
