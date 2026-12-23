@@ -36,6 +36,8 @@ Then press **`⇧⌘B`** (`Ctrl+Shift+B` on Windows/Linux) to show or hide the s
 
 Tern fetches the plugin and its background Rust engine builds automatically on first load. No manual compile step is needed; Cargo and your platform's native C build tools are required.
 
+Using Tern's remote hosts? Install the plugin on each machine whose tabs should show the sidebar, too: run the same `tern plugin install github.com/thegeneralist01/tern-projects` in a pane on that host. The sidebar is a host block, so the remote host needs its host half; if it is missing, Projects shows the exact install command.
+
 <details>
 <summary><b>Build, Cargo discovery, and updates</b></summary>
 

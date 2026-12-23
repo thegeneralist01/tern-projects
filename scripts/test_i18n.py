@@ -23,8 +23,11 @@ DYNAMIC_KEY_PREFIXES = (
 )
 
 STATIC_KEY_RE = re.compile(r'i18n\.(?:t|plural)\(\s*"([^"]+)"')
+MSG_KEY_RE = re.compile(r'\bmsg\(\s*"([^"]+)"')
 MENU_META_KEY_RE = re.compile(r'\{key = "([^"]+)", label =')
 ICU_BLOCK_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*),\s*(?:plural|select)\s*,")
+I18N_USE_RE = re.compile(r"\bi18n\.")
+I18N_IMPORT_RE = re.compile(r"local\s+i18n\s*=\s*require\(")
 
 
 def flatten(obj: dict, prefix: str = "") -> dict[str, str]:
@@ -91,13 +94,20 @@ def check_catalogs(root: Path) -> dict[str, dict[str, str]]:
         root / "window.luau",
         root / "host.luau",
     ]
+    missing_imports = []
     for path in runtime_files:
         text = path.read_text(encoding="utf-8")
+        if path.name != "i18n.luau" and I18N_USE_RE.search(text) and not I18N_IMPORT_RE.search(text):
+            missing_imports.append(path.relative_to(root).as_posix())
         referenced.update(
             key for key in STATIC_KEY_RE.findall(text)
             if not key.endswith(".")
         )
+        referenced.update(MSG_KEY_RE.findall(text))
         referenced.update(MENU_META_KEY_RE.findall(text))
+
+    if missing_imports:
+        raise AssertionError(f"Luau files use i18n without importing ./i18n: {missing_imports}")
 
     for key in en_keys:
         if any(key.startswith(prefix) for prefix in DYNAMIC_KEY_PREFIXES):
@@ -411,6 +421,274 @@ tern.i18n = fake_i18n
 modules.panel.event(s, {ev = "action", id = "main.rows.live:7", act = "live-focus"}, cx)
 check(opened_urls[#opened_urls] == "tern-projects://focus?pane=7", "live-focus right-click action opens focused pane")
 
+-- 6. Real lib/sidebar.luau imports ./i18n and localizes remote-host and unavailable toasts
+local real_sidebar = (function()
+__SIDEBAR__
+end)()
+local sb_toasts = {}
+local sb_host = {id = 1, name = "devbox", kind = "remote", sessions = {99}}
+local sb_block_types = {}
+local sb_cx = {
+    hosts = {current = function() return sb_host end},
+    session = {
+        block_types = function() return sb_block_types end,
+        tabs = function() return {{id = 1, session = 1, shown = true}} end,
+        panes = function() return {{pane = 10, tab = 1, block = "terminal", cwd = "/tmp"}} end,
+        pane = function() return {pane = 10, tab = 1, block = "terminal", cwd = "/tmp"} end,
+        tab = function() return {tab = 1, root = {pane = 10}, floats = {}, zoomed = false, focus = 10} end,
+        layout = function() return {tab = 1, root = {pane = 10}, floats = {}, zoomed = false, focus = 10} end,
+        read = function() return nil end,
+        tab_of = function() return 1 end,
+        focused = function() return 10 end,
+        event = function() end,
+    },
+    layout = {focus = function() end, close = function() end, move = function() end, ratio = function() end, set_ratio = function() end, split = function() return nil end},
+    new_block = function() return nil end,
+    toast = function(_, level, title, body) table.insert(sb_toasts, {level = level, title = title, body = body}) end,
+}
+
+active_locale = "en"
+sb_toasts = {}
+check(real_sidebar.show(sb_cx, "projects", "/remote") == nil, "remote sidebar returns nil when host lacks plugin")
+check(#sb_toasts == 1 and sb_toasts[1].title == "Projects isn't available on devbox", "sidebar remote unavailable toast in en")
+
+active_locale = "zh-Hans"
+sb_toasts = {}
+check(real_sidebar.show(sb_cx, "projects", "/remote") == nil, "remote sidebar returns nil in zh-Hans")
+check(#sb_toasts == 1 and sb_toasts[1].title == "项目插件在 devbox 上不可用", "sidebar remote unavailable toast in zh-Hans")
+
+sb_host = {id = 2, kind = "remote", sessions = {99}}
+sb_toasts = {}
+check(real_sidebar.show(sb_cx, "projects", "/remote") == nil, "unnamed remote sidebar returns nil in zh-Hans")
+check(#sb_toasts == 1 and sb_toasts[1].title == "项目插件在 此主机 上不可用", "sidebar unnamed remote fallback host label in zh-Hans")
+
+sb_host = {id = 0, name = "local", kind = "local", sessions = {1}}
+sb_block_types = {{kind = "tern-projects.panel"}}
+sb_toasts = {}
+check(real_sidebar.show(sb_cx, "projects", "/tmp") == nil, "local unavailable sidebar returns nil when panel creation fails")
+check(#sb_toasts == 1 and sb_toasts[1].title == "项目侧边栏不可用", "sidebar local unavailable toast in zh-Hans")
+
+-- 7. Open pickers, confirms, options menu, editor browser, and workspace dialog refresh in place on locale change
+local function find_picker_item(p, id)
+    for _, it in p.items or {} do if it.id == id then return it end end
+    return nil
+end
+local function find_picker_action(p, id)
+    for _, a in p.actions or {} do if a.id == id then return a end end
+    return nil
+end
+local function find_button_by_id(btns, id)
+    for _, b in btns or {} do if b.id == id then return b end end
+    return nil
+end
+
+-- 7a. new-chat picker
+active_locale = "en"
+s.ctx_cwd = "/tmp/demo"
+modules.panel.view(s, cx)
+modules.panel.event(s, {ev = "action", id = "main", act = "new-chat-launcher", value = '{"cwd":"/tmp/demo","choose":false}'}, cx)
+local nc_ref = s.picker
+check(nc_ref ~= nil and nc_ref.kind == "new-chat", "new-chat picker opened")
+nc_ref.selected = "local"
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+check(s.picker == nc_ref, "new-chat picker object identity preserved")
+check(nc_ref.selected == "local", "new-chat picker selection preserved on en -> zh-Hans")
+check(nc_ref.title == "新建对话", "new-chat picker title switched to zh-Hans")
+check(nc_ref.subtitle == "选择对话运行位置", "new-chat picker subtitle switched to zh-Hans")
+check(find_picker_item(nc_ref, "suggested").label == "当前目录" and find_picker_item(nc_ref, "suggested").group == "本地", "new-chat suggested item localized")
+check(find_picker_item(nc_ref, "local").label == "选择其他文件夹…", "new-chat local item localized")
+check(find_picker_item(nc_ref, "add-host").label == "添加远程主机…" and find_picker_item(nc_ref, "add-host").group == "远程主机", "new-chat add-host item localized")
+check(find_picker_action(nc_ref, "close").label == "取消" and find_picker_action(nc_ref, "choose").label == "开始对话", "new-chat actions localized to zh-Hans")
+
+nc_ref.query.text = "demo"
+nc_ref.query.cursor = 2
+nc_ref.selected = "suggested"
+active_locale = "en"
+modules.panel.view(s, cx)
+check(nc_ref.query.text == "demo" and nc_ref.query.cursor == 2, "new-chat query text and cursor preserved")
+check(nc_ref.selected == "suggested", "new-chat selection preserved on zh-Hans -> en")
+check(nc_ref.title == "New chat", "new-chat picker title switched back to en")
+check(find_picker_action(nc_ref, "close").label == "Cancel" and find_picker_action(nc_ref, "choose").label == "Start chat", "new-chat actions switched back to en")
+
+-- 7b. custom-command picker preserves typed command
+s.picker = nil
+modules.panel.event(s, {ev = "action", id = "main", act = "custom-commands"}, cx)
+modules.panel.event(s, {ev = "action", id = "layer.picker:custom-commands", act = "choose"}, cx)
+local cc_ref = s.picker
+check(cc_ref ~= nil and cc_ref.kind == "custom-command", "custom-command picker opened")
+cc_ref.query.text = "omp-astra --fast"
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+check(cc_ref.query.text == "omp-astra --fast", "custom-command query preserved")
+check(cc_ref.title == "添加自定义命令", "custom-command title localized")
+check(find_picker_action(cc_ref, "save").label == "保存命令", "custom-command save button localized")
+
+-- 7c. resume-placement picker preserves selected placement
+active_locale = "en"
+modules.panel.view(s, cx)
+s.picker = nil
+modules.panel.event(s, {ev = "action", id = "main", act = "resume-placement"}, cx)
+local pl_ref = s.picker
+check(pl_ref ~= nil and pl_ref.kind == "resume-placement", "resume-placement picker opened")
+pl_ref.selected = "right"
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+check(pl_ref.selected == "right", "resume-placement selection preserved")
+check(pl_ref.title == "恢复对话位置", "resume-placement title localized")
+check(find_picker_item(pl_ref, "right").label == "向右分屏", "resume-placement item localized")
+
+-- 7d. Confirmation dialogs (remote-forget and remove)
+active_locale = "en"
+modules.panel.view(s, cx)
+s.picker = nil
+modules.panel.event(s, {ev = "action", id = "main", act = "remote-forget", value = "devbox"}, cx)
+local rf_ref = s.confirm
+check(rf_ref ~= nil and rf_ref.kind == "remote-forget", "remote-forget confirm opened")
+rf_ref.focus = 2
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+check(s.confirm == rf_ref and rf_ref.focus == 2, "remote-forget confirm identity and focus preserved")
+check(rf_ref.title == "遗忘远程主机 “devbox”？", "remote-forget confirm title localized")
+check(find_button_by_id(rf_ref.buttons, "cancel").label == "取消" and find_button_by_id(rf_ref.buttons, "forget-remote").label == "遗忘", "remote-forget buttons localized")
+
+active_locale = "en"
+modules.panel.view(s, cx)
+s.confirm = nil
+modules.panel.event(s, {ev = "action", id = "main.rows." .. proj_key, act = "remove-project…"}, cx)
+local rm_ref = s.confirm
+check(rm_ref ~= nil and rm_ref.kind == "remove", "remove confirm opened")
+rm_ref.focus = 2
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+check(s.confirm == rm_ref and rm_ref.focus == 2, "remove confirm identity and focus preserved")
+check(rm_ref.title == "移除 “Demo”？", "remove confirm title localized")
+check(find_button_by_id(rm_ref.buttons, "cancel").label == "取消" and find_button_by_id(rm_ref.buttons, "remove-confirm").label == "移除项目", "remove confirm buttons localized")
+
+-- 7e. Options menu title refreshes on locale switch
+active_locale = "en"
+s.confirm = nil
+modules.panel.view(s, cx)
+modules.panel.event(s, {ev = "action", id = "main", act = "panel-options"}, cx)
+check(s.menu ~= nil and s.menu.title == "Projects", "options menu starts in English")
+active_locale = "zh-Hans"
+local menu_view_zh = modules.panel.view(s, cx)
+check(s.menu.title == "项目" and menu_view_zh.layer.children[1].props.head == "项目", "options menu title and overlay head localized")
+
+-- 7f. Editor folder browser refreshes while keeping typed query
+active_locale = "en"
+s.menu = nil
+modules.panel.view(s, cx)
+s.editor = modules["project-editor"].new({name = "", folders = {}})
+s.editor.launch_only = true
+modules["project-editor"].open_browser(s.editor, nil)
+s.editor.browser.picker.query.text = "/tmp/foo"
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+check(s.editor.browser.picker.query.text == "/tmp/foo", "editor browser query preserved")
+check(s.editor.browser.picker.title == "新建对话", "editor browser title localized")
+check(s.editor.browser.picker.placeholder == "输入路径，如 ~/work/app", "editor browser placeholder localized")
+
+-- 7g. Workspace form dialog refreshes while keeping field text
+active_locale = "en"
+s.editor = nil
+modules.panel.view(s, cx)
+s.workspaces.dialog = {
+    kind = "new",
+    title = "New workspace",
+    body = {},
+    buttons = {{id = "cancel", label = "Cancel"}, {id = "submit", label = "Create", variant = "primary"}},
+    field = modules.textfield.new("my-ws"),
+    all = false,
+    focus = 0,
+    source = "/tmp/app",
+}
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+check(s.workspaces.dialog.field.text == "my-ws", "workspace dialog field text preserved")
+check(s.workspaces.dialog.title == "新建工作区", "workspace dialog title localized")
+check(find_button_by_id(s.workspaces.dialog.buttons, "cancel").label == "取消" and find_button_by_id(s.workspaces.dialog.buttons, "submit").label == "创建", "workspace dialog buttons localized")
+s.workspaces.dialog = nil
+
+-- 8. Real lib/updates.luau stores structured message keys across locale switches & reload (simulated HTTP 503)
+local updates_kv = {}
+local saved_kv_api = tern.kv
+local saved_fs = tern.fs
+local saved_fetch = tern.fetch
+local saved_plugin = tern.plugin
+tern.kv = {get = function(k) return updates_kv[k] end, set = function(k, v) updates_kv[k] = v end}
+tern.plugin = {data = "/tmp/i18n-test", dir = "/tmp/i18n-plugin"}
+tern.fs = {
+    exists = function() return true end,
+    write = function() end,
+    list = function() return {} end,
+    read = function(path)
+        if path == "/tmp/i18n-plugin/plugin.toml" then
+            return 'schema = 1\nid = "tern-projects"\nversion = "0.2.26"\n'
+        end
+        return ""
+    end,
+}
+tern.fetch = function(_, _, cb) cb({status = 503, body = ""}) end
+
+local function load_updates()
+__UPDATES__
+end
+
+active_locale = "zh-Hans"
+local u1 = load_updates()
+u1.start()
+u1.check()
+local s1_zh = u1.get()
+check(s1_zh.status == "error", "updates check 503 sets error status")
+check(string.find(s1_zh.message or "", "更新检查返回 HTTP 503。", 1, true) ~= nil, "updates 503 message in zh-Hans")
+check(string.find(s1_zh.message or "", "可手动执行", 1, true) ~= nil, "updates manual hint in zh-Hans")
+check(type(updates_kv["plugin-updates:v1"]) == "table" and type(updates_kv["plugin-updates:v1"].failure) == "table", "persisted failure is structured table")
+check(updates_kv["plugin-updates:v1"].failure.key == "updates.manual_hint", "persisted failure uses updates.manual_hint key")
+
+active_locale = "en"
+local s1_en = u1.get()
+check(string.find(s1_en.message or "", "Update check returned HTTP 503.", 1, true) ~= nil, "updates 503 re-renders in en without reload")
+check(string.find(s1_en.message or "", "Run manually:", 1, true) ~= nil, "updates manual hint re-renders in en without reload")
+
+local u2 = load_updates()
+u2.start()
+local s2_en = u2.get()
+check(s2_en.status == "error", "reloaded updates restores error status")
+check(string.find(s2_en.message or "", "Update check returned HTTP 503.", 1, true) ~= nil, "reloaded updates renders persisted 503 in en")
+check(string.find(s2_en.message or "", "Run manually:", 1, true) ~= nil, "reloaded updates renders manual hint in en")
+
+active_locale = "zh-Hans"
+local s2_zh = u2.get()
+check(string.find(s2_zh.message or "", "更新检查返回 HTTP 503。", 1, true) ~= nil, "reloaded updates switches back to zh-Hans")
+check(string.find(s2_zh.message or "", "可手动执行", 1, true) ~= nil, "reloaded updates manual hint switches back to zh-Hans")
+
+-- Legacy string failure remains readable
+updates_kv["plugin-updates:v1"].failure = "Legacy error text"
+local u3 = load_updates()
+u3.start()
+check(u3.get().status == "error" and u3.get().message == "Legacy error text", "legacy string failure remains compatible")
+
+tern.kv = saved_kv_api
+tern.fs = saved_fs
+tern.fetch = saved_fetch
+tern.plugin = saved_plugin
+
+-- panel.view() refreshes s.update_snapshot on locale switch
+local saved_get = modules.updates.get
+modules.updates.get = function()
+    return {status = "error", current_version = "0.2.26", automatic = true, auto_install = false, install_blocked = false, command = "cmd", message = fake_i18n.t("updates.check_http", {status = "503"})}
+end
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+active_locale = "en"
+modules.panel.view(s, cx)
+check(s.update_snapshot.message == "Update check returned HTTP 503.", "panel.view refreshes update_snapshot in en")
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+check(s.update_snapshot.message == "更新检查返回 HTTP 503。", "panel.view refreshes update_snapshot in zh-Hans")
+modules.updates.get = saved_get
+
 print("i18n runtime: " .. tostring(assertions) .. " assertions passed (no model or network)")
 '''
     names = ("i18n", "textfield", "fmt", "input", "ui", "picker", "project-editor", "chat-launch", "workspaces", "sidebar-view", "panel")
@@ -420,9 +698,13 @@ print("i18n runtime: " .. tostring(assertions) .. " assertions passed (no model 
         source = path.read_text(encoding="utf-8")
         module_chunks.append(f'modules["{name}"] = (function()\n{source}\nend)()')
     window_source = (root / "window.luau").read_text(encoding="utf-8")
+    sidebar_source = (root / "lib/sidebar.luau").read_text(encoding="utf-8")
+    updates_source = (root / "lib/updates.luau").read_text(encoding="utf-8")
     fixture = fixture.replace("__CATALOGS__", catalog_lua)
     fixture = fixture.replace("__MODULES__", "\n".join(module_chunks))
     fixture = fixture.replace("__WINDOW__", f"(function()\n{window_source}\nend)()")
+    fixture = fixture.replace("__SIDEBAR__", sidebar_source)
+    fixture = fixture.replace("__UPDATES__", updates_source)
 
     with tempfile.TemporaryDirectory(prefix="tern-i18n-") as directory:
         file = Path(directory) / "i18n_test.luau"

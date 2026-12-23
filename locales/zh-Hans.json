@@ -134,8 +134,9 @@
     }
   },
   "sidebar": {
-    "local_host_required": "需要本地主机",
-    "switch_local_host": "请先切换到本地主机。",
+    "this_host": "此主机",
+    "remote_unavailable_title": "项目插件在 {host} 上不可用",
+    "remote_unavailable_body": "请在 {host} 的窗格中运行 `tern plugin install github.com/thegeneralist01/tern-projects`，然后重试。",
     "unavailable_title": "项目侧边栏不可用",
     "unavailable_body": "当前标签页无法显示侧边栏。"
   },

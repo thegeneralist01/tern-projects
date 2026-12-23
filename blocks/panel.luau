@@ -490,7 +490,7 @@ local function parse_tailscale_hosts(raw: string): {any}
 				local detail = "Tailscale"
 				if peer.Online == true then detail ..= " · " .. i18n.t("panel.remote.tailscale_online", "online") elseif peer.Online == false then detail ..= " · " .. i18n.t("panel.remote.tailscale_offline", "offline") end
 				if type(ip) == "string" and ip ~= "" then detail ..= " · " .. ip end
-				table.insert(out, {id = host, label = if type(peer.HostName) == "string" and peer.HostName ~= "" then peer.HostName else host, detail = detail, icon = "server"})
+				table.insert(out, {id = host, label = if type(peer.HostName) == "string" and peer.HostName ~= "" then peer.HostName else host, detail = detail, icon = "server", data = {source = "tailscale", online = peer.Online, ip = ip}})
 			end
 		end
 	end
@@ -866,7 +866,10 @@ local function fetch_preview(s: any)
 		if s.preview == p and p.seq == seq and p.want == chat.uid then
 			local ok = err == nil and type(data) == "table" and type(data.turns) == "table"
 			p.agent = chat.agent
-			p.title = if ok and type(data.title) == "string" and data.title ~= "" then data.title else preview_title(chat.title)
+			local resolved_title = if ok and type(data.title) == "string" and data.title ~= "" then data.title else chat.title
+			p.has_custom_title = type(resolved_title) == "string" and resolved_title ~= ""
+			p.no_selection = false
+			p.title = preview_title(resolved_title)
 			p.data = if ok then data else nil
 			p.error = if ok then nil else (err or i18n.t("panel.preview.no_transcript", "The backend returned no transcript."))
 			p.hint = nil
@@ -879,6 +882,7 @@ local function load_preview(s: any, chat: any, delay: number?)
 	local p = s.preview
 	p.pending = chat
 	p.want = chat.uid
+	p.no_selection = false
 	p.hint = nil
 	if delay then
 		tern.timer(delay, function()
@@ -902,6 +906,8 @@ local function clear_preview(s: any)
 	p.data = nil
 	p.error = nil
 	p.agent = nil
+	p.has_custom_title = false
+	p.no_selection = true
 	p.title = preview_title(nil)
 	p.hint = i18n.t("panel.preview.no_chat_selected", "No chat selected.")
 end
@@ -911,7 +917,7 @@ local function toggle_preview(s: any, chat: any)
 	if not previewable(chat) then toast(s, "info", i18n.t("panel.preview.only_supported", "Preview is available for OMP and Claude Code chats")); return end
 	if not s.preview then
 		-- Opening shrinks the list; bring the selected row back into view above the drawer.
-		s.preview = {seq = 0, title = preview_title(chat.title), agent = chat.agent, reveal = true}
+		s.preview = {seq = 0, title = preview_title(chat.title), has_custom_title = type(chat.title) == "string" and chat.title ~= "", no_selection = false, agent = chat.agent, reveal = true}
 		local p = s.preview
 		tern.timer(50, function()
 			if not live(s) or s.preview ~= p then return end
@@ -1129,7 +1135,7 @@ open_remote_picker = function(s: any, on_added: (() -> ())?)
 	for _, host in ssh_config_hosts() do
 		if not table.find(configured, host) and not known[host] then
 			known[host] = true
-			table.insert(items, {id = host, label = host, icon = "server", detail = i18n.t("panel.remote.ssh_config_detail", "SSH host from ~/.ssh/config")})
+			table.insert(items, {id = host, label = host, icon = "server", detail = i18n.t("panel.remote.ssh_config_detail", "SSH host from ~/.ssh/config"), data = {source = "ssh_config"}})
 		end
 	end
 	local p = picker.new({
@@ -1159,7 +1165,7 @@ open_remote_picker = function(s: any, on_added: (() -> ())?)
 			if not live(s) or s.picker ~= p or result.status ~= 0 then return end
 			for line in string.gmatch(result.stdout or "", "[^\r\n]+") do
 				local host = string.match(line, "^%s*(%S+)%s*$")
-				if host and not string.find(host, "[%*%?]") then add_item({id = host, label = host, icon = "server", detail = i18n.t("panel.remote.tern_host_detail", "Tern remote host")}) end
+				if host and not string.find(host, "[%*%?]") then add_item({id = host, label = host, icon = "server", detail = i18n.t("panel.remote.tern_host_detail", "Tern remote host"), data = {source = "tern_host"}}) end
 			end
 			changed()
 		end)
@@ -1199,9 +1205,9 @@ local function open_local_new_chat(s: any, choose: boolean)
 	s.editor.browser.picker.subtitle = i18n.t("editor.browser_subtitle_launch", "Choose a starting folder")
 	browse(s, nil)
 end
-open_new_chat_picker = function(s: any, choose: boolean, suggested: string?)
+local builders = {}
+function builders.new_chat_items(s: any, suggested: string?): {any}
 	local hosts = configured_remote_hosts()
-	if s.mode ~= "settings" then fetch_remote_status(s) end
 	local status_by_host = remote_status_map(s)
 	local items: {any} = {}
 	if type(suggested) == "string" and suggested ~= "" then
@@ -1219,16 +1225,9 @@ open_new_chat_picker = function(s: any, choose: boolean, suggested: string?)
 		detail = if #hosts == 0 then i18n.t("panel.remote.add_remote_host_first", "Connect a server over SSH: Tailscale, ~/.ssh/config, or an IP / user@host") else i18n.t("panel.remote.add_remote_host_more", "Connect another server over SSH"),
 		icon = "plus", group = i18n.t("panel.picker.remote_group", "Remote hosts"),
 	})
-	s.picker = picker.new({
-		kind = "new-chat", title = i18n.t("panel.bar.new_chat", "New chat"), subtitle = i18n.t("panel.picker.new_chat_subtitle", "Choose where this chat runs"),
-		icon = "pen", noun = i18n.t("panel.picker.place_noun", "places"), search = true, placeholder = i18n.t("panel.picker.filter_places", "Filter places"),
-		state = "ready", items = items,
-		actions = {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = if choose then i18n.t("panel.launch.choose_harness", "Choose harness") else i18n.t("panel.launch.start_chat", "Start chat"), keys = {"enter"}, primary = true}},
-		data = {choose = choose, suggested = suggested},
-	})
-	s.cx:frame({{"focus", NULL}})
+	return items
 end
-local function open_open_chats_picker(s: any, chats: {any})
+function builders.open_chats_items(chats: {any}): {any}
 	local items = {}
 	for _, c in chats or {} do
 		if type(c) == "table" and type(c.pane) == "number" then
@@ -1242,18 +1241,10 @@ local function open_open_chats_picker(s: any, chats: {any})
 			table.insert(items, {id = tostring(c.pane), label = if title ~= "" then title else i18n.t("panel.picker.chat_fallback", "Chat {pane}", { pane = c.pane }), detail = table.concat(parts, " · "), icon = icon, data = c})
 		end
 	end
-	s.picker = picker.new({
-		kind = "open-chats", title = i18n.t("panel.section.open_chats", "Open chats"), subtitle = i18n.t("panel.picker.open_chats_subtitle", "Switch to a chat running in a Tern tab"),
-		icon = "activity", noun = i18n.t("panel.picker.open_chats_noun", "open chats"), search = true, placeholder = i18n.t("panel.picker.filter_open_chats", "Filter open chats"),
-		state = "ready", items = items, empty = i18n.t("panel.picker.open_chats_empty", "No open chats in this window."),
-		actions = {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = i18n.t("panel.picker.focus_chat", "Focus chat"), keys = {"enter"}, primary = true}},
-	})
-	s.cx:frame({{"focus", NULL}})
+	return items
 end
-open_remote_folder_host_picker = function(s: any, launch_choose: boolean?, suggested: string?)
-	if not s.editor and launch_choose == nil then return end
+function builders.remote_folder_host_items(s: any): {any}
 	local hosts = configured_remote_hosts()
-	if s.mode ~= "settings" then fetch_remote_status(s) end
 	local status_by_host = remote_status_map(s)
 	local items = {}
 	for _, host in hosts do
@@ -1264,12 +1255,38 @@ open_remote_folder_host_picker = function(s: any, launch_choose: boolean?, sugge
 		detail = if #hosts == 0 then i18n.t("panel.remote.add_remote_host_first", "Connect a server over SSH: Tailscale, ~/.ssh/config, or an IP / user@host") else i18n.t("panel.remote.add_remote_host_more", "Connect another server over SSH"),
 		icon = "plus",
 	})
+	return items
+end
+open_new_chat_picker = function(s: any, choose: boolean, suggested: string?)
+	if s.mode ~= "settings" then fetch_remote_status(s) end
+	s.picker = picker.new({
+		kind = "new-chat", title = i18n.t("panel.bar.new_chat", "New chat"), subtitle = i18n.t("panel.picker.new_chat_subtitle", "Choose where this chat runs"),
+		icon = "pen", noun = i18n.t("panel.picker.place_noun", "places"), search = true, placeholder = i18n.t("panel.picker.filter_places", "Filter places"),
+		state = "ready", items = builders.new_chat_items(s, suggested),
+		actions = {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = if choose then i18n.t("panel.launch.choose_harness", "Choose harness") else i18n.t("panel.launch.start_chat", "Start chat"), keys = {"enter"}, primary = true}},
+		data = {choose = choose, suggested = suggested},
+	})
+	s.cx:frame({{"focus", NULL}})
+end
+local function open_open_chats_picker(s: any, chats: {any})
+	s.picker = picker.new({
+		kind = "open-chats", title = i18n.t("panel.section.open_chats", "Open chats"), subtitle = i18n.t("panel.picker.open_chats_subtitle", "Switch to a chat running in a Tern tab"),
+		icon = "activity", noun = i18n.t("panel.picker.open_chats_noun", "open chats"), search = true, placeholder = i18n.t("panel.picker.filter_open_chats", "Filter open chats"),
+		state = "ready", items = builders.open_chats_items(chats), empty = i18n.t("panel.picker.open_chats_empty", "No open chats in this window."),
+		actions = {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = i18n.t("panel.picker.focus_chat", "Focus chat"), keys = {"enter"}, primary = true}},
+		data = {chats = chats},
+	})
+	s.cx:frame({{"focus", NULL}})
+end
+open_remote_folder_host_picker = function(s: any, launch_choose: boolean?, suggested: string?)
+	if not s.editor and launch_choose == nil then return end
+	if s.mode ~= "settings" then fetch_remote_status(s) end
 	s.picker = picker.new({
 		kind = "remote-folder-host",
 		title = if launch_choose ~= nil then i18n.t("panel.remote.folder_host_title_launch", "New chat on a host") else i18n.t("panel.remote.folder_host_title_add", "Add remote folder"),
 		subtitle = if launch_choose ~= nil then i18n.t("panel.remote.folder_host_subtitle_launch", "Choose the host this chat runs on.") else i18n.t("panel.remote.folder_host_subtitle_add", "Choose the host this project's remote chats run on."),
 		icon = "server", noun = i18n.t("panel.remote.host_noun", "hosts"), search = true, placeholder = i18n.t("panel.remote.filter_hosts", "Filter hosts"),
-		state = "ready", items = items,
+		state = "ready", items = builders.remote_folder_host_items(s),
 		empty = i18n.t("panel.remote.folder_host_empty", "No remote hosts yet. Choose Add remote host… above, or add one in Settings → Remote hosts."),
 		actions = {{id = "close", label = i18n.t("common.back", "Back"), keys = {"esc"}}, {id = "choose", label = i18n.t("panel.remote.choose_host", "Choose host"), keys = {"enter"}, primary = true}},
 		data = {launch = launch_choose, suggested = suggested},
@@ -1297,7 +1314,7 @@ open_remote_folder_path_picker = function(s, host, launch_choose: boolean?, sugg
 		local items = {}
 		for _, f in (data and data.folders) or {} do
 			if type(f.path) == "string" and valid_remote_path(f.path) then
-				table.insert(items, {id = "path:" .. f.path, label = f.path, detail = i18n.plural("panel.bar.chat_count", f.chats or 0, "{count} chat", "{count} chats"), icon = "folder", data = {path = f.path}})
+				table.insert(items, {id = "path:" .. f.path, label = f.path, detail = i18n.plural("panel.bar.chat_count", f.chats or 0, "{count} chat", "{count} chats"), icon = "folder", data = {path = f.path, chats = f.chats or 0}})
 			end
 		end
 		p.items = items
@@ -1317,34 +1334,42 @@ local function project_items(projects: any, current: string?): {any}
 	end
 	return out
 end
-local function load_projects(s: any, p: any, prefix: {any})
+local function load_projects(s: any, p: any, _prefix: {any})
 	request(s, {op = "snapshot", view = "mine", per = 0, recent = 0}, function(data)
 		if s.picker ~= p then return end
 		s.project_list = data.projects or {}
-		local items = table.clone(prefix)
+		local fresh_prefix = if p.kind == "move" then builders.move_prefix(s, p.data and p.data.chat) else builders.filter_prefix()
+		local items = table.clone(fresh_prefix)
 		for _, it in project_items(s.project_list, nil) do table.insert(items, it) end
 		p.items = items; p.state = "ready"
 		picker.settle(p)
 	end, "choices", function(err) if s.picker == p then p.state = "error"; p.message = fmt.error(err) end end)
 end
-local function move_picker(s: any, chat: any)
-	local current = if chat.assignment and chat.assignment.mode == "project" then tostring(chat.assignment.project_id) else (chat.assignment and chat.assignment.mode or "automatic")
+function builders.move_prefix(s: any, chat: any): {any}
+	local current = if chat and chat.assignment and chat.assignment.mode == "project" then tostring(chat.assignment.project_id) else (chat and chat.assignment and chat.assignment.mode or "automatic")
 	local matches = {}
-	if current == "automatic" and s.view == "mine" then
+	if chat and current == "automatic" and s.view == "mine" then
 		for _, p in s.projects do
 			for _, session in p.sessions or {} do if session.uid == chat.uid then table.insert(matches, project_name(p)); break end end
 		end
 	end
-	local prefix = {
+	return {
 		{id = "automatic", label = i18n.t("panel.picker.automatic", "Automatic"), detail = if #matches > 0 then table.concat(matches, " · ") else i18n.t("panel.picker.match_by_folder", "Match by folder"), title = if #matches > 0 then i18n.t("panel.picker.matches_projects", "Matches {names}", { names = table.concat(matches, ", ") }) else i18n.t("panel.picker.use_source_folder", "Use the chat's original source folder"), icon = "folder"},
 		{id = "none", label = i18n.t("panel.picker.no_project", "No project"), detail = i18n.t("panel.picker.recents_only", "Recents only"), icon = "slash-circle"},
 	}
-	open_picker(s, {kind = "move", title = i18n.t("panel.picker.move_title", "Move to project"), subtitle = chat.title or chat.uid, icon = "folder-go", noun = i18n.t("panel.picker.move_noun", "projects"), search = true, placeholder = i18n.t("panel.picker.filter_projects", "Filter projects"), state = "loading", items = prefix, current = {current}, selected = current, data = {uid = chat.uid},
+end
+function builders.filter_prefix(): {any}
+	return {{id = "all", label = i18n.t("panel.bar.all_projects", "All projects"), detail = i18n.t("panel.picker.no_project_filter", "No project filter"), icon = "layers"}}
+end
+local function move_picker(s: any, chat: any)
+	local current = if chat.assignment and chat.assignment.mode == "project" then tostring(chat.assignment.project_id) else (chat.assignment and chat.assignment.mode or "automatic")
+	local prefix = builders.move_prefix(s, chat)
+	open_picker(s, {kind = "move", title = i18n.t("panel.picker.move_title", "Move to project"), subtitle = chat.title or chat.uid, icon = "folder-go", noun = i18n.t("panel.picker.move_noun", "projects"), search = true, placeholder = i18n.t("panel.picker.filter_projects", "Filter projects"), state = "loading", items = prefix, current = {current}, selected = current, data = {uid = chat.uid, chat = chat},
 		actions = {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = i18n.t("panel.picker.move_btn", "Move"), keys = {"enter"}, primary = true}}})
 	load_projects(s, s.picker, prefix)
 end
 local function filter_picker(s: any)
-	local prefix = {{id = "all", label = i18n.t("panel.bar.all_projects", "All projects"), detail = i18n.t("panel.picker.no_project_filter", "No project filter"), icon = "layers"}}
+	local prefix = builders.filter_prefix()
 	local current = s.project_id or "all"
 	open_picker(s, {kind = "filter", title = i18n.t("panel.picker.filter_title", "Filter by project"), subtitle = i18n.t("panel.picker.filter_subtitle", "Search within a named project"), icon = "funnel", noun = i18n.t("panel.picker.move_noun", "projects"), search = true, placeholder = i18n.t("panel.picker.filter_projects", "Filter projects"), state = "loading", items = prefix, current = {current}, selected = current,
 		actions = {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = i18n.t("panel.picker.filter_btn", "Filter"), keys = {"enter"}, primary = true}}})
@@ -1391,18 +1416,80 @@ local function custom_command_id(commands: {any}, base: string): string
 	while used[id] do n += 1; id = slug .. "-" .. tostring(n) end
 	return id
 end
-harness_picker = function(s: any, purpose: string, refresh: boolean?)
-	local default = s.settings.default_harness
-	local is_default = purpose == "default"
-	local where = launch_label(s)
+function builders.default_unavailable_text(s: any): string?
+	local spec = s.default_unavailable
+	if type(spec) == "string" then return spec end
+	if type(spec) ~= "table" then return nil end
+	if spec.kind == "missing_custom" then
+		return i18n.t("panel.harness.custom_missing_banner", "That custom command is missing. Choose another or add it in Settings → Custom commands.")
+	elseif spec.kind == "unavailable" then
+		return i18n.t("panel.launch.default_unavailable", "{label} isn't available. {message}", { label = harness_label(s, spec.harness), message = spec.message })
+	end
+	return nil
+end
+function builders.build_harness_seeds(s: any, is_default: boolean): {any}
 	local seeds = {}
 	if is_default then table.insert(seeds, {id = "ask", label = i18n.t("panel.harness.ask_every_time", "Ask every time"), icon = "help", disabled = true}) end
 	for _, id in {"omp", "claude", "codex", "pi", "opencode", "cursor"} do table.insert(seeds, {id = id, label = fmt.agent_label(id), icon = fmt.agent_icon(id), disabled = true}) end
 	table.insert(seeds, {id = "terminal", label = i18n.t("agent.terminal", "Terminal"), icon = "terminal", disabled = true})
 	for _, c in custom_commands(s) do table.insert(seeds, {id = "custom:" .. c.id, label = c.name or c.command, icon = "terminal", disabled = true}) end
 	table.insert(seeds, {id = "add-custom", label = i18n.t("panel.harness.add_custom", "Add custom command…"), icon = "plus", disabled = true})
+	return seeds
+end
+function builders.build_harness_items(s: any, is_default: boolean, harnesses: {any}): {any}
+	local default = s.settings.default_harness
+	local items = {}
+	if is_default then table.insert(items, {id = "ask", label = i18n.t("panel.harness.ask_every_time", "Ask every time"), detail = i18n.t("panel.harness.ask_detail", "Choose a harness for each new chat"), icon = "help"}) end
+	local folders = s.launch_target and s.launch_target.folders or 1
+	local remote = if not is_default and s.launch_target then s.launch_target.host else nil
+	for _, h in harnesses or {} do
+		local available = if remote then true else h.installed
+		local badges = {}
+		if h.id == default then table.insert(badges, {text = i18n.t("panel.harness.default_badge", "Default"), tone = "accent"}) end
+		local capability = if remote then i18n.t("panel.harness.remote_cap", "On {host} over SSH", { host = tostring(remote) }) elseif h.multi_root then i18n.plural("editor.folder_count", folders, "{count} folder", "{count} folders") else i18n.t("panel.harness.primary_only", "Primary folder only")
+		local reason = if type(h.reason) == "string" and h.reason ~= "" then h.reason else i18n.t("panel.harness.not_installed", "Not installed")
+		local lower_reason = string.lower(reason)
+		local short_reason = if string.find(lower_reason, "not found", 1, true) then i18n.t("panel.harness.not_installed", "Not installed") elseif h.id == "cursor" then i18n.t("panel.harness.not_cursor_agent", "Not Cursor Agent") elseif string.find(lower_reason, "updat", 1, true) then i18n.t("panel.harness.update_required", "Update required") else i18n.t("panel.harness.unavailable", "Unavailable")
+		table.insert(items, {
+			id = h.id, label = h.label, icon = fmt.agent_icon(h.id), tone = fmt.agent_tone(h.id, s.settings.icon_style),
+			detail = if available then (if is_default then nil else capability) else short_reason,
+			disabled = if available then nil else reason,
+			title = if available then (if remote then i18n.t("panel.harness.remote_title", "{label} on {host}", { label = h.label, host = tostring(remote) }) else h.path) else reason,
+			badges = badges,
+		})
+	end
+	local terminal_badges = {}
+	if default == "terminal" then table.insert(terminal_badges, {text = i18n.t("panel.harness.default_badge", "Default"), tone = "accent"}) end
+	table.insert(items, {
+		id = "terminal", label = i18n.t("agent.terminal", "Terminal"), icon = fmt.agent_icon("terminal"), tone = fmt.agent_tone("terminal", s.settings.icon_style),
+		detail = if is_default then i18n.t("panel.harness.terminal_detail_default", "Open a shell; pick your own agent or profile") else (if remote then i18n.t("panel.harness.terminal_detail_remote", "Open a shell on {host}", { host = tostring(remote) }) else i18n.t("panel.harness.terminal_detail_local", "Open a shell in this folder")),
+		title = i18n.t("panel.harness.terminal_title", "Open a shell and choose your agent or profile yourself"),
+		group = i18n.t("panel.harness.custom_group", "Custom"), badges = terminal_badges,
+	})
+	for _, c in custom_commands(s) do
+		local id = "custom:" .. c.id
+		local badges = {}
+		if default == id then table.insert(badges, {text = i18n.t("panel.harness.default_badge", "Default"), tone = "accent"}) end
+		table.insert(items, {
+			id = id, label = c.name or c.command, icon = fmt.agent_icon("custom"), tone = fmt.agent_tone("custom", s.settings.icon_style),
+			detail = c.command, title = c.command, group = i18n.t("panel.harness.custom_group", "Custom"), badges = badges,
+		})
+	end
+	table.insert(items, {
+		id = "add-custom", label = i18n.t("panel.harness.add_custom", "Add custom command…"), detail = i18n.t("panel.harness.add_custom_detail", "Create a named command like omp-astra or an OMP wrapper"),
+		icon = "plus", group = i18n.t("panel.harness.custom_group", "Custom"),
+	})
+	return items
+end
+function builders.harness_actions(is_default: boolean): {any}
 	local actions = {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "retry-harnesses", label = i18n.t("panel.harness.retry_check", "Retry tool check"), keys = {"ctrl+r"}, disabled = true}, {id = "choose", label = if is_default then i18n.t("panel.harness.use_as_default", "Use as default") else i18n.t("panel.launch.start_chat", "Start chat"), keys = {"enter"}, primary = true}}
 	if not is_default then table.insert(actions, {id = "choose-default", label = i18n.t("panel.harness.start_set_default", "Start & set default"), keys = {if tern.runtime.os == "macos" then "cmd+enter" else "ctrl+enter"}, disabled = true, ["end"] = true}) end
+	return actions
+end
+harness_picker = function(s: any, purpose: string, refresh: boolean?)
+	local default = s.settings.default_harness
+	local is_default = purpose == "default"
+	local where = launch_label(s)
 	open_picker(s, {
 		kind = if is_default then "default-harness" else "harness",
 		title = if is_default then i18n.t("panel.harness.default_title", "Default harness") else i18n.t("panel.bar.new_chat", "New chat"),
@@ -1413,63 +1500,23 @@ harness_picker = function(s: any, purpose: string, refresh: boolean?)
 		placeholder = i18n.t("panel.harness.search_placeholder", "Search harnesses"),
 		state = "loading",
 		message = nil,
-		items = seeds,
+		items = builders.build_harness_seeds(s, is_default),
 		current = if is_default then {if type(default) == "string" then default else "ask"} else {},
-		actions = actions,
+		actions = builders.harness_actions(is_default),
 		data = {purpose = purpose, verified = false},
 	})
 	local p = s.picker
-	if not is_default and s.default_unavailable then p.subtitle = s.default_unavailable end
+	local unavail = builders.default_unavailable_text(s)
+	if not is_default and unavail then p.subtitle = unavail end
 	if not is_default then begin_launch_wait(s, "harnesses") end
 	request(s, {op = "harnesses", refresh = refresh == true}, function(data)
 		if s.picker ~= p then return end
 		end_launch_wait(s)
-		local items = {}
-		local installed = false
-		if is_default then table.insert(items, {id = "ask", label = i18n.t("panel.harness.ask_every_time", "Ask every time"), detail = i18n.t("panel.harness.ask_detail", "Choose a harness for each new chat"), icon = "help"}) end
-		local folders = s.launch_target and s.launch_target.folders or 1
-		local remote = if not is_default and s.launch_target then s.launch_target.host else nil
-		for _, h in data.harnesses or {} do
-			local available = if remote then true else h.installed
-			if available then installed = true end
-			local badges = {}
-			if h.id == default then table.insert(badges, {text = i18n.t("panel.harness.default_badge", "Default"), tone = "accent"}) end
-			local capability = if remote then i18n.t("panel.harness.remote_cap", "On {host} over SSH", { host = tostring(remote) }) elseif h.multi_root then i18n.plural("editor.folder_count", folders, "{count} folder", "{count} folders") else i18n.t("panel.harness.primary_only", "Primary folder only")
-			local reason = if type(h.reason) == "string" and h.reason ~= "" then h.reason else i18n.t("panel.harness.not_installed", "Not installed")
-			local lower_reason = string.lower(reason)
-			local short_reason = if string.find(lower_reason, "not found", 1, true) then i18n.t("panel.harness.not_installed", "Not installed") elseif h.id == "cursor" then i18n.t("panel.harness.not_cursor_agent", "Not Cursor Agent") elseif string.find(lower_reason, "updat", 1, true) then i18n.t("panel.harness.update_required", "Update required") else i18n.t("panel.harness.unavailable", "Unavailable")
-			table.insert(items, {
-				id = h.id, label = h.label, icon = fmt.agent_icon(h.id), tone = fmt.agent_tone(h.id, s.settings.icon_style),
-				detail = if available then (if is_default then nil else capability) else short_reason,
-				disabled = if available then nil else reason,
-				title = if available then (if remote then i18n.t("panel.harness.remote_title", "{label} on {host}", { label = h.label, host = tostring(remote) }) else h.path) else reason,
-				badges = badges,
-			})
-		end
-		local terminal_badges = {}
-		if default == "terminal" then table.insert(terminal_badges, {text = i18n.t("panel.harness.default_badge", "Default"), tone = "accent"}) end
-		table.insert(items, {
-			id = "terminal", label = i18n.t("agent.terminal", "Terminal"), icon = fmt.agent_icon("terminal"), tone = fmt.agent_tone("terminal", s.settings.icon_style),
-			detail = if is_default then i18n.t("panel.harness.terminal_detail_default", "Open a shell; pick your own agent or profile") else (if remote then i18n.t("panel.harness.terminal_detail_remote", "Open a shell on {host}", { host = tostring(remote) }) else i18n.t("panel.harness.terminal_detail_local", "Open a shell in this folder")),
-			title = i18n.t("panel.harness.terminal_title", "Open a shell and choose your agent or profile yourself"),
-			group = i18n.t("panel.harness.custom_group", "Custom"), badges = terminal_badges,
-		})
-		for _, c in custom_commands(s) do
-			local id = "custom:" .. c.id
-			local badges = {}
-			if default == id then table.insert(badges, {text = i18n.t("panel.harness.default_badge", "Default"), tone = "accent"}) end
-			table.insert(items, {
-				id = id, label = c.name or c.command, icon = fmt.agent_icon("custom"), tone = fmt.agent_tone("custom", s.settings.icon_style),
-				detail = c.command, title = c.command, group = i18n.t("panel.harness.custom_group", "Custom"), badges = badges,
-			})
-		end
-		table.insert(items, {
-			id = "add-custom", label = i18n.t("panel.harness.add_custom", "Add custom command…"), detail = i18n.t("panel.harness.add_custom_detail", "Create a named command like omp-astra or an OMP wrapper"),
-			icon = "plus", group = i18n.t("panel.harness.custom_group", "Custom"),
-		})
-		installed = true
+		local harnesses = data.harnesses or {}
+		local items = builders.build_harness_items(s, is_default, harnesses)
+		p.data.harnesses = harnesses
 		p.items = items; p.state = "ready"; p.data.verified = true
-		for _, a in p.actions do if a.id == "choose-default" then a.disabled = not installed end end
+		for _, a in p.actions do if a.id == "choose-default" then a.disabled = false end end
 		if is_default then
 			p.selected = if type(default) == "string" then default else "ask"
 		else
@@ -1488,26 +1535,33 @@ harness_picker = function(s: any, purpose: string, refresh: boolean?)
 		end
 	end)
 end
-custom_commands_picker = function(s: any)
+function builders.custom_commands_items(s: any): {any}
 	local items = {{id = "add", label = i18n.t("panel.harness.add_custom", "Add custom command…"), detail = i18n.t("panel.harness.add_custom_manage_detail", "Run your own command, like omp-astra or omp-work --profile work"), icon = "plus"}}
 	for _, c in custom_commands(s) do
 		table.insert(items, {id = c.id, label = c.name or c.command, detail = c.command, title = c.command, icon = fmt.agent_icon("custom"), tone = fmt.agent_tone("custom", s.settings.icon_style)})
 	end
+	return items
+end
+custom_commands_picker = function(s: any)
 	open_picker(s, {
 		kind = "custom-commands", title = i18n.t("panel.harness.custom_commands_title", "Custom commands"),
 		subtitle = i18n.t("panel.harness.custom_commands_subtitle", "Named commands appear in New chat with… and can be the default harness."),
 		icon = "terminal", noun = i18n.t("panel.harness.commands_noun", "commands"), search = true, placeholder = i18n.t("panel.harness.filter_commands", "Filter commands"),
-		state = "ready", items = items,
+		state = "ready", items = builders.custom_commands_items(s),
 		actions = {{id = "close", label = i18n.t("common.close", "Close"), keys = {"esc"}}, {id = "choose", label = i18n.t("common.open", "Open"), keys = {"enter"}, primary = true}},
 	})
 end
-custom_command_picker = function(s: any, return_to: string?, edit_id: string?, make_default: boolean?)
+function builders.custom_command_actions(s: any, return_to: string?, edit_id: string?): {any}
 	local existing = if edit_id then custom_command_by_id(s, edit_id) else nil
 	local actions = {{id = "close", label = if return_to == "default" or return_to == "custom-commands" or return_to == "launch" then i18n.t("common.back", "Back") else i18n.t("common.cancel", "Cancel"), keys = {"esc"}}}
 	if existing then
 		table.insert(actions, {id = "remove", label = i18n.t("panel.harness.remove_command", "Remove command"), keys = {if tern.runtime.os == "macos" then "cmd+backspace" else "ctrl+backspace"}, danger = true})
 	end
 	table.insert(actions, {id = "save", label = i18n.t("panel.harness.save_command", "Save command"), keys = {"enter"}, primary = true})
+	return actions
+end
+custom_command_picker = function(s: any, return_to: string?, edit_id: string?, make_default: boolean?)
+	local existing = if edit_id then custom_command_by_id(s, edit_id) else nil
 	open_picker(s, {
 		kind = "custom-command",
 		title = if existing then i18n.t("panel.harness.edit_command_title", "Edit custom command") else i18n.t("panel.harness.add_command_title", "Add custom command"),
@@ -1515,9 +1569,20 @@ custom_command_picker = function(s: any, return_to: string?, edit_id: string?, m
 		icon = "terminal", noun = i18n.t("panel.harness.commands_noun", "commands"), search = true, filter = false,
 		query = if existing and type(existing.command) == "string" then existing.command else "",
 		placeholder = i18n.t("panel.harness.command_placeholder", "Command, e.g. omp-astra"), state = "ready", items = {},
-		actions = actions,
+		actions = builders.custom_command_actions(s, return_to, edit_id),
 		data = {return_to = return_to, edit_id = edit_id, make_default = make_default == true},
 	})
+end
+function builders.archived_items(s: any): {any}
+	local items = {}
+	for _, chat in s.archived or {} do
+		local where = fmt.agent_label(chat.agent) .. " · " .. fmt.basename(chat.cwd or "")
+		table.insert(items, {id = chat.uid, label = chat.title or chat.uid, detail = where .. " · " .. fmt.age(chat.updated_ms or 0), title = fmt.agent_label(chat.agent) .. " · " .. fmt.path(chat.cwd or ""), icon = fmt.agent_icon(chat.agent), tone = fmt.agent_tone(chat.agent, s.settings.icon_style)})
+	end
+	return items
+end
+function builders.archived_subtitle(total: number, offset: number, count: number): string
+	return if total == 0 then i18n.t("panel.archived.subtitle", "Hidden from lists and search") else i18n.t("panel.archived.subtitle_range", "{from}–{to} of {total} · Hidden from lists and search", { from = offset + 1, to = offset + count, total = total })
 end
 local function load_archived_page(s: any, p: any, offset: number)
 	p.state = "loading"
@@ -1525,13 +1590,9 @@ local function load_archived_page(s: any, p: any, offset: number)
 		if s.picker ~= p then return end
 		s.archived = data.sessions or {}; s.archived_total = data.total or 0
 		p.data.offset = offset
-		local items = {}
-		for _, chat in s.archived do
-			local where = fmt.agent_label(chat.agent) .. " · " .. fmt.basename(chat.cwd or "")
-			table.insert(items, {id = chat.uid, label = chat.title or chat.uid, detail = where .. " · " .. fmt.age(chat.updated_ms or 0), title = fmt.agent_label(chat.agent) .. " · " .. fmt.path(chat.cwd or ""), icon = fmt.agent_icon(chat.agent), tone = fmt.agent_tone(chat.agent, s.settings.icon_style)})
-		end
+		local items = builders.archived_items(s)
 		p.items = items; p.total = s.archived_total; p.state = "ready"
-		p.subtitle = if s.archived_total == 0 then i18n.t("panel.archived.subtitle", "Hidden from lists and search") else i18n.t("panel.archived.subtitle_range", "{from}–{to} of {total} · Hidden from lists and search", { from = offset + 1, to = offset + #items, total = s.archived_total })
+		p.subtitle = builders.archived_subtitle(s.archived_total, offset, #items)
 		for _, a in p.actions do
 			if a.id == "archived-prev" then a.disabled = offset == 0
 			elseif a.id == "archived-next" then a.disabled = offset + 50 >= s.archived_total end
@@ -1546,13 +1607,16 @@ local function archived_picker(s: any)
 	load_archived_page(s, s.picker, 0)
 end
 -- Exact persisted paths are the removal identity; the backend owns path matching.
-local function set_ignored_items(s: any, p: any, list: {any})
-	s.ignored_sources = list
+function builders.ignored_items(list: {any}): {any}
 	local items = {}
-	for _, rule in list do
+	for _, rule in list or {} do
 		table.insert(items, {id = rule.path, label = rule.path, title = rule.path, mono = true, icon = "folder", detail = i18n.t("panel.ignored.rule_detail", "Includes subfolders and worktrees")})
 	end
-	p.items = items; p.state = "ready"; p.message = nil
+	return items
+end
+local function set_ignored_items(s: any, p: any, list: {any})
+	s.ignored_sources = list
+	p.items = builders.ignored_items(list); p.state = "ready"; p.message = nil
 	picker.settle(p)
 end
 local function load_ignored(s: any, p: any)
@@ -1581,12 +1645,54 @@ local function launch_route(s: any, plan: any)
 	s.picker = nil; s.confirm = nil; s.pending_plan = nil
 	open_chat(s, plan.cwd, plan.command, false)
 end
+function builders.launch_confirm_spec(s: any, plan: any, harness: string, api_harness: string, target: any): (string, {any}, {any})
+	local label = harness_label(s, harness)
+	-- Backend warnings name each omitted folder; group them instead of repeating sentences.
+	local unsupported, missing, notes = {}, {}, {}
+	for _, w in plan.warnings do
+		local gone, why = string.match(w, "^Additional source folder was not added because it is missing or unreadable: (.-) %((.*)%)$")
+		local omitted = string.match(w, "^Additional source folder was not added: (.+)$")
+		if gone then table.insert(missing, {path = gone, why = why})
+		elseif omitted then table.insert(unsupported, {path = omitted})
+		elseif not string.match(w, " will open the primary folder only%.") then table.insert(notes, w) end
+	end
+	local function folder_row(path: string, icon: string, tag: any?, title: string?): any
+		local kids: {any} = {ui.node("icon", {name = icon, tone = if icon == "warn" then "warning" else nil}), ui.node("text", {text = display_path(path, math.max(18, (s.cols or 44) - 20)), truncate = "start", grow = 1, title = title or path, role = "tern-projects.path"})}
+		if tag then table.insert(kids, tag) end
+		return ui.el("div", {class = "tp-folder" .. (if icon == "folder-open" then " primary" else " omitted")}, kids)
+	end
+	local body: {any} = {}
+	if #unsupported > 0 then
+		table.insert(body, c.note(i18n.t("panel.launch.single_folder_note", "{label} opens one folder per chat, so this chat starts in the primary folder.", { label = label })))
+	else
+		table.insert(body, c.note(i18n.t("panel.launch.missing_folders_note", "Some source folders can't be opened. The chat starts without them.")))
+	end
+	table.insert(body, ui.el("div", {class = "tp-folders"}, {folder_row(plan.cwd, "folder-open", ui.el("span", {class = "tp-tag", text = i18n.t("editor.primary_tag", "Primary")}))}))
+	local left_out = {}
+	for _, f in unsupported do table.insert(left_out, folder_row(f.path, "slash-circle")) end
+	for _, f in missing do table.insert(left_out, folder_row(f.path, "warn", ui.el("span", {class = "tp-tag warn", text = i18n.t("panel.launch.unavailable_tag", "Unavailable")}), f.why)) end
+	if #left_out > 0 then
+		table.insert(body, c.label(i18n.t("panel.launch.not_included", "Not included")))
+		table.insert(body, ui.el("div", {class = "tp-folders"}, left_out))
+	end
+	for _, n in notes do table.insert(body, c.note(n)) end
+	if #unsupported > 0 and #(plan.manual_commands or {}) == 0 and api_harness ~= "custom" and api_harness ~= "terminal" then
+		table.insert(body, c.note(i18n.t("panel.launch.no_add_folder_cmd", "{label} has no command to add folders after the chat starts.", { label = label }), "muted"))
+	end
+	for i, cmd in plan.manual_commands or {} do
+		table.insert(body, ui.el("div", {class = "tp-cmd"}, {ui.node("text", {text = cmd, truncate = "end", grow = 1, role = "tern-projects.command"}), c.button(i18n.t("common.copy", "Copy"), "confirm=copy-manual-" .. tostring(i), {size = "xs"})}))
+	end
+	local target_name = target.label or i18n.t("panel.launch.this_project", "this project")
+	local title = if #unsupported > 0 then i18n.t("panel.launch.confirm_title_single", "Start {label} in {target}'s primary folder only?", { label = label, target = target_name }) else i18n.t("panel.launch.confirm_title_missing", "Start {label} in {target} without unavailable folders?", { label = label, target = target_name })
+	local btns = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "launch-accept", label = i18n.t("panel.launch.start_in", "Start in {name}", { name = fmt.basename(plan.cwd) }), variant = "primary"}}
+	return title, body, btns
+end
 launch_plan = function(s: any, harness: string, from_default: boolean)
 	local target = s.launch_target
 	if not target then return end
 	s.launch_harness = harness
 	begin_launch_wait(s, "launch-plan")
-	if s.picker then s.picker.state = "loading"; s.picker.message = i18n.t("panel.launch.preparing", "Preparing launch…") end
+	if s.picker then s.picker.state = "loading"; s.picker.data.launching = true; s.picker.message = i18n.t("panel.launch.preparing", "Preparing launch…") end
 	local custom = custom_for_harness(s, harness)
 	local api_harness = if harness == "terminal" then "terminal" elseif custom then "custom" else harness
 	local custom_command = if custom then custom.command else nil
@@ -1602,58 +1708,21 @@ launch_plan = function(s: any, harness: string, from_default: boolean)
 		if #(plan.warnings or {}) == 0 then launch_route(s, plan); return end
 		s.pending_plan = plan
 		s.picker = nil
-		-- Backend warnings name each omitted folder; group them instead of repeating sentences.
-		local unsupported, missing, notes = {}, {}, {}
-		for _, w in plan.warnings do
-			local gone, why = string.match(w, "^Additional source folder was not added because it is missing or unreadable: (.-) %((.*)%)$")
-			local omitted = string.match(w, "^Additional source folder was not added: (.+)$")
-			if gone then table.insert(missing, {path = gone, why = why})
-			elseif omitted then table.insert(unsupported, {path = omitted})
-			elseif not string.match(w, " will open the primary folder only%.") then table.insert(notes, w) end
-		end
-		local function folder_row(path: string, icon: string, tag: any?, title: string?): any
-			local kids: {any} = {ui.node("icon", {name = icon, tone = if icon == "warn" then "warning" else nil}), ui.node("text", {text = display_path(path, math.max(18, (s.cols or 44) - 20)), truncate = "start", grow = 1, title = title or path, role = "tern-projects.path"})}
-			if tag then table.insert(kids, tag) end
-			return ui.el("div", {class = "tp-folder" .. (if icon == "folder-open" then " primary" else " omitted")}, kids)
-		end
-		local body: {any} = {}
-		if #unsupported > 0 then
-			table.insert(body, c.note(i18n.t("panel.launch.single_folder_note", "{label} opens one folder per chat, so this chat starts in the primary folder.", { label = label })))
-		else
-			table.insert(body, c.note(i18n.t("panel.launch.missing_folders_note", "Some source folders can't be opened. The chat starts without them.")))
-		end
-		table.insert(body, ui.el("div", {class = "tp-folders"}, {folder_row(plan.cwd, "folder-open", ui.el("span", {class = "tp-tag", text = i18n.t("editor.primary_tag", "Primary")}))}))
-		local left_out = {}
-		for _, f in unsupported do table.insert(left_out, folder_row(f.path, "slash-circle")) end
-		for _, f in missing do table.insert(left_out, folder_row(f.path, "warn", ui.el("span", {class = "tp-tag warn", text = i18n.t("panel.launch.unavailable_tag", "Unavailable")}), f.why)) end
-		if #left_out > 0 then
-			table.insert(body, c.label(i18n.t("panel.launch.not_included", "Not included")))
-			table.insert(body, ui.el("div", {class = "tp-folders"}, left_out))
-		end
-		for _, n in notes do table.insert(body, c.note(n)) end
-		if #unsupported > 0 and #(plan.manual_commands or {}) == 0 and api_harness ~= "custom" and api_harness ~= "terminal" then
-			table.insert(body, c.note(i18n.t("panel.launch.no_add_folder_cmd", "{label} has no command to add folders after the chat starts.", { label = label }), "muted"))
-		end
-		for i, cmd in plan.manual_commands or {} do
-			table.insert(body, ui.el("div", {class = "tp-cmd"}, {ui.node("text", {text = cmd, truncate = "end", grow = 1, role = "tern-projects.command"}), c.button(i18n.t("common.copy", "Copy"), "confirm=copy-manual-" .. tostring(i), {size = "xs"})}))
-		end
-		local target_name = target.label or i18n.t("panel.launch.this_project", "this project")
-		local title = if #unsupported > 0 then i18n.t("panel.launch.confirm_title_single", "Start {label} in {target}'s primary folder only?", { label = label, target = target_name }) else i18n.t("panel.launch.confirm_title_missing", "Start {label} in {target} without unavailable folders?", { label = label, target = target_name })
-		s.confirm = {kind = "launch", title = title, body = body,
-			buttons = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "launch-accept", label = i18n.t("panel.launch.start_in", "Start in {name}", { name = fmt.basename(plan.cwd) }), variant = "primary"}}, focus = 2, data = plan}
+		local title, body, btns = builders.launch_confirm_spec(s, plan, harness, api_harness, target)
+		s.confirm = {kind = "launch", title = title, body = body, buttons = btns, focus = 2, data = plan, launch_meta = {plan = plan, harness = harness, api_harness = api_harness, target = target}}
 	end, "launch", function(err)
 		end_launch_wait(s)
 		local message = fmt.error(err)
 		if target.project_id and string.find(err, "Primary source folder is missing or unreadable", 1, true) then
 			s.picker = nil
 			s.confirm = {kind = "missing-primary", title = i18n.t("panel.launch.missing_primary_title", "Primary folder is unavailable"), body = {c.note(message), c.note(i18n.t("panel.launch.missing_primary_body", "Edit the project to choose another primary source folder."))},
-				buttons = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "edit-launch-project", label = i18n.t("panel.menu.edit_project", "Edit project…"), variant = "primary"}}, focus = 1, data = target}
+				buttons = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "edit-launch-project", label = i18n.t("panel.menu.edit_project", "Edit project…"), variant = "primary"}}, focus = 1, data = target, message = message}
 		elseif from_default and (string.find(err, " CLI is not installed", 1, true) or string.find(err, " is unavailable:", 1, true)) then
 			-- The default tool is gone: say why and hand over to the picker instead of failing quietly.
-			s.default_unavailable = i18n.t("panel.launch.default_unavailable", "{label} isn't available. {message}", { label = label, message = message })
+			s.default_unavailable = {kind = "unavailable", harness = harness, message = message}
 			toast(s, "error", i18n.t("panel.launch.prepare_failed", "Couldn't prepare new chat"), message)
 			harness_picker(s, "launch")
-		elseif s.picker then s.picker.state = "ready"; s.picker.message = message; toast(s, "error", i18n.t("panel.launch.prepare_failed", "Couldn't prepare new chat"), message)
+		elseif s.picker then s.picker.state = "ready"; s.picker.data.launching = false; s.picker.message = message; toast(s, "error", i18n.t("panel.launch.prepare_failed", "Couldn't prepare new chat"), message)
 		else s.error = err; s.error_reload = false; toast(s, "error", i18n.t("panel.launch.prepare_failed", "Couldn't prepare new chat"), message) end
 	end)
 end
@@ -1730,7 +1799,7 @@ start_launch = function(s: any, choose: boolean)
 	if string.sub(default, 1, 7) == "custom:" then
 		local c = custom_for_harness(s, default)
 		if not c or type(c.command) ~= "string" or trim_text(c.command) == "" then
-			s.default_unavailable = i18n.t("panel.harness.custom_missing_banner", "That custom command is missing. Choose another or add it in Settings → Custom commands.")
+			s.default_unavailable = {kind = "missing_custom"}
 			toast(s, "error", i18n.t("panel.harness.custom_not_set_title", "Custom command isn't set"), i18n.t("panel.harness.custom_not_set_body", "Add it in Settings → Custom commands."))
 			harness_picker(s, "launch")
 			return
@@ -1885,7 +1954,7 @@ local function open_menu(s: any, key: string?)
 	local kind = if s.rows[key] then s.rows[key].kind else nil
 	if not key or not kind or (kind ~= "session" and kind ~= "project" and kind ~= "live" and kind ~= "pr") then
 		local ids = if s.mode == "search" then {"scope=workspace", "scope=repository", "scope=all", "-", "filter", "filter-project=all", "-", "sort=updated", "sort=relevance"} else {"new-chat", "new-chat-with…", "new-chat-anywhere", "open-chats", "create", "-", "recent=folder", "recent=all", "-", "refresh", "pr-refresh"}
-		s.menu = {ids = ids, selected = ids[1], title = if s.mode == "search" then i18n.t("panel.menu.search_options_title", "Search options") else i18n.t("panel.nav.projects", "Projects")}
+		s.menu = {ids = ids, selected = ids[1], mode = s.mode, title = if s.mode == "search" then i18n.t("panel.menu.search_options_title", "Search options") else i18n.t("panel.nav.projects", "Projects")}
 		return
 	end
 	local row = s.rows[key]
@@ -1897,14 +1966,12 @@ end
 local function confirm_remove(s: any, p: any)
 	cancel_flow(s)
 	s.remove_id = tostring(p.id)
-	s.confirm = {kind = "remove", title = i18n.t("panel.project.remove_title", "Remove “{name}”?", { name = project_name(p) }), body = {
+	s.confirm = {kind = "remove", project = p, title = i18n.t("panel.project.remove_title", "Remove “{name}”?", { name = project_name(p) }), body = {
 		c.note(i18n.t("panel.project.remove_body", "The project is removed from your sidebar. Chats and source folders will not be deleted. Chats you moved here go back to matching by folder.")),
 	}, buttons = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "remove-confirm", label = i18n.t("panel.project.remove_btn", "Remove project"), variant = "danger"}}, focus = 1}
 end
-local function confirm_ignore(s: any, p: any)
-	cancel_flow(s)
-	local path = p.root or ""
-	s.confirm = {kind = "ignore", title = i18n.t("panel.ignored.confirm_title", "Ignore source folder?"), body = {
+function builders.ignore_confirm_body(path: string): {any}
+	return {
 		ui.el("div", {class = "tp-subject"}, {
 			ui.node("icon", {name = "folder"}),
 			ui.el("div", {class = "tp-subject-t"}, {ui.node("text", {text = path, lines = 3, title = path, role = "tern-projects.path"})}),
@@ -1912,61 +1979,83 @@ local function confirm_ignore(s: any, p: any)
 		c.note(i18n.t("panel.ignored.confirm_body_1", "Chats started in this folder or any of its subfolders, including its worktrees, are hidden from Projects, Recents, Pinned, Search and counts, now and in future.")),
 		c.note(i18n.t("panel.ignored.confirm_body_2", "Nothing is deleted or moved. Chats, projects, pins and archive state stay as they are.")),
 		c.note(i18n.t("panel.ignored.confirm_body_3", "Undo anytime in Settings → Ignored source folders."), "muted"),
-	}, buttons = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "ignore-confirm", label = i18n.t("panel.ignored.confirm_btn", "Ignore folder"), variant = "primary"}}, focus = 1, data = {path = path}}
+	}
+end
+local function confirm_ignore(s: any, p: any)
+	cancel_flow(s)
+	local path = p.root or ""
+	s.confirm = {kind = "ignore", title = i18n.t("panel.ignored.confirm_title", "Ignore source folder?"), body = builders.ignore_confirm_body(path),
+		buttons = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "ignore-confirm", label = i18n.t("panel.ignored.confirm_btn", "Ignore folder"), variant = "primary"}}, focus = 1, data = {path = path}}
+end
+function builders.delete_confirm_header(s: any, chat: any): any
+	return ui.el("div", {class = "tp-subject"}, {
+		ui.node("icon", {name = fmt.agent_icon(chat.agent), tone = fmt.agent_tone(chat.agent, s.settings.icon_style)}),
+		ui.el("div", {class = "tp-subject-t"}, {
+			ui.node("text", {text = chat.title or chat.uid, lines = 2, role = "tern-projects.subject-title"}),
+			ui.node("text", {text = fmt.agent_label(chat.agent) .. " · " .. fmt.path(chat.cwd or "") .. " · " .. fmt.age(chat.updated_ms or 0), truncate = "middle", role = "tern-projects.subject-meta"}),
+		}),
+	})
+end
+function builders.delete_confirm_content(s: any, chat: any, data: any?, preview_err: string?): ({any}, {any})
+	local header = builders.delete_confirm_header(s, chat)
+	if preview_err then
+		return {header, c.banner("preview-error", "error", "warn", fmt.error(preview_err))},
+			{{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "delete-confirm", label = i18n.t("panel.delete.btn", "Delete permanently"), variant = "danger", disabled = true}}
+	end
+	if not data then
+		return {header, ui.el("div", {class = "tp-loading"}, {ui.node("spinner", {style = "ring"}), ui.el("span", {text = i18n.t("panel.delete.checking", "Checking what will be deleted…")})})},
+			{{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "delete-confirm", label = i18n.t("panel.delete.btn", "Delete permanently"), variant = "danger", disabled = true}}
+	end
+	local body: {any} = {header}
+	local blocked = type(data.blocked_reason) == "string"
+	if blocked then
+		table.insert(body, c.banner("blocked", "warning", "warn", data.blocked_reason))
+	else
+		table.insert(body, c.note(i18n.t("panel.delete.warning", "This deletes the original chat from {agent}. It can't be undone. Archive the chat instead if you only want to hide it.", { agent = fmt.agent_label(data.agent or chat.agent) })))
+		local deps = #(data.dependent_ids or {})
+		if deps > 0 then
+			local dep_msg = if chat.agent == "omp" or chat.agent == "claude"
+				then i18n.plural("panel.delete.dep_subagent", deps, "Also deletes {count} subagent chat.", "Also deletes {count} subagent chats.")
+				elseif chat.agent == "opencode"
+				then i18n.plural("panel.delete.dep_forked", deps, "Also deletes {count} forked session.", "Also deletes {count} forked sessions.")
+				else i18n.plural("panel.delete.dep_related", deps, "Also deletes {count} related chat.", "Also deletes {count} related chats.")
+			table.insert(body, c.note(dep_msg, "warning"))
+		end
+		local targets = data.targets or {}
+		if #targets > 0 then
+			table.insert(body, c.label(i18n.t("panel.delete.files_and_records", "Files and records"), tostring(#targets)))
+			local lines = {}
+			for i, t in targets do
+				if i > 4 then table.insert(lines, ui.node("text", {text = i18n.t("panel.delete.more_files", "+ {count} more", { count = #targets - 4 }), role = "tern-projects.more-line"})); break end
+				table.insert(lines, ui.node("text", {text = fmt.path(t), truncate = "start", title = t, role = "tern-projects.path"}))
+			end
+			table.insert(body, ui.el("div", {class = "tp-targets"}, lines))
+		end
+	end
+	local btns = if blocked
+		then {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "archive-instead", label = i18n.t("panel.delete.archive_instead", "Archive instead"), variant = "primary", disabled = chat.archived}}
+		else {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "delete-confirm", label = i18n.t("panel.delete.btn", "Delete permanently"), variant = "danger"}}
+	return body, btns
 end
 local function confirm_delete(s: any, chat: any)
 	cancel_flow(s)
 	s.delete_preview = nil
-	local function header(): any
-		return ui.el("div", {class = "tp-subject"}, {
-			ui.node("icon", {name = fmt.agent_icon(chat.agent), tone = fmt.agent_tone(chat.agent, s.settings.icon_style)}),
-			ui.el("div", {class = "tp-subject-t"}, {
-				ui.node("text", {text = chat.title or chat.uid, lines = 2, role = "tern-projects.subject-title"}),
-				ui.node("text", {text = fmt.agent_label(chat.agent) .. " · " .. fmt.path(chat.cwd or "") .. " · " .. fmt.age(chat.updated_ms or 0), truncate = "middle", role = "tern-projects.subject-meta"}),
-			}),
-		})
-	end
-	s.confirm = {kind = "delete", title = i18n.t("panel.delete.title", "Delete chat permanently?"), body = {header(), ui.el("div", {class = "tp-loading"}, {ui.node("spinner", {style = "ring"}), ui.el("span", {text = i18n.t("panel.delete.checking", "Checking what will be deleted…")})})},
-		buttons = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "delete-confirm", label = i18n.t("panel.delete.btn", "Delete permanently"), variant = "danger", disabled = true}}, focus = 1}
+	local body, btns = builders.delete_confirm_content(s, chat, nil, nil)
+	s.confirm = {kind = "delete", title = i18n.t("panel.delete.title", "Delete chat permanently?"), body = body, buttons = btns, focus = 1, chat = chat}
 	local conf = s.confirm
 	request(s, {op = "delete-preview", uid = chat.uid}, function(data)
 		if s.confirm ~= conf then return end
 		s.delete_preview = data
-		local body: {any} = {header()}
-		local blocked = type(data.blocked_reason) == "string"
-		if blocked then
-			table.insert(body, c.banner("blocked", "warning", "warn", data.blocked_reason))
-		else
-			table.insert(body, c.note(i18n.t("panel.delete.warning", "This deletes the original chat from {agent}. It can't be undone. Archive the chat instead if you only want to hide it.", { agent = fmt.agent_label(data.agent or chat.agent) })))
-			local deps = #(data.dependent_ids or {})
-			if deps > 0 then
-				local dep_msg = if chat.agent == "omp" or chat.agent == "claude"
-					then i18n.plural("panel.delete.dep_subagent", deps, "Also deletes {count} subagent chat.", "Also deletes {count} subagent chats.")
-					elseif chat.agent == "opencode"
-					then i18n.plural("panel.delete.dep_forked", deps, "Also deletes {count} forked session.", "Also deletes {count} forked sessions.")
-					else i18n.plural("panel.delete.dep_related", deps, "Also deletes {count} related chat.", "Also deletes {count} related chats.")
-				table.insert(body, c.note(dep_msg, "warning"))
-			end
-			local targets = data.targets or {}
-			if #targets > 0 then
-				table.insert(body, c.label(i18n.t("panel.delete.files_and_records", "Files and records"), tostring(#targets)))
-				local lines = {}
-				for i, t in targets do
-					if i > 4 then table.insert(lines, ui.node("text", {text = i18n.t("panel.delete.more_files", "+ {count} more", { count = #targets - 4 }), role = "tern-projects.more-line"})); break end
-					table.insert(lines, ui.node("text", {text = fmt.path(t), truncate = "start", title = t, role = "tern-projects.path"}))
-				end
-				table.insert(body, ui.el("div", {class = "tp-targets"}, lines))
-			end
-		end
-		conf.body = body
-		conf.buttons = if blocked
-			then {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "archive-instead", label = i18n.t("panel.delete.archive_instead", "Archive instead"), variant = "primary", disabled = chat.archived}}
-			else {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "delete-confirm", label = i18n.t("panel.delete.btn", "Delete permanently"), variant = "danger"}}
+		conf.preview = data
+		conf.preview_error = nil
+		local new_body, new_btns = builders.delete_confirm_content(s, chat, data, nil)
+		conf.body = new_body
+		conf.buttons = new_btns
 		conf.focus = 1
-		conf.chat = chat
 	end, "delete-preview", function(err)
 		if s.confirm ~= conf then return end
-		conf.body = {header(), c.banner("preview-error", "error", "warn", fmt.error(err))}
+		conf.preview_error = err
+		conf.body = {builders.delete_confirm_header(s, chat), c.banner("preview-error", "error", "warn", fmt.error(err))}
 	end)
 end
 
@@ -2050,36 +2139,46 @@ local SETTINGS = {"default", "custom-commands", "new-chat-placement", "icons", "
 local function update_busy(snapshot: any): boolean
 	return snapshot.status == "checking" or snapshot.status == "installing"
 end
-local function confirm_update(s: any)
-	local snapshot = updates.get()
-	if snapshot.status ~= "available" or not snapshot.latest_version or snapshot.install_blocked then return end
-	cancel_flow(s)
-	s.update_confirm_seq = (s.update_confirm_seq or 0) + 1
-	local accept = "update-install-" .. tostring(s.update_confirm_seq)
-	s.confirm = {kind = "update", title = i18n.t("panel.updates.confirm_title", "Install latest official Projects plugin?"), body = {
+function builders.update_confirm_body(current_version: string, latest_version: string): {any}
+	return {
 		c.note(i18n.t("panel.updates.confirm_body_1", "Replace installed plugin files with the official main branch as it exists when installation runs, then reload the plugin. Open Projects panes may close.")),
 		c.note(i18n.t("panel.updates.confirm_body_2", "Linked development checkouts are not overwritten. Use a regular plugin installation to update from here.")),
-		c.note(i18n.t("panel.updates.confirm_body_3", "Installed {current}. Last checked version: {latest}; the official version may advance before installation. Updates are never installed automatically.", { current = snapshot.current_version, latest = snapshot.latest_version })),
-	}, buttons = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = accept, label = i18n.t("panel.updates.install_btn", "Install update"), variant = "primary"}}, focus = 1,
-		version = snapshot.latest_version, accept = accept}
+		c.note(i18n.t("panel.updates.confirm_body_3", "Installed {current}. Last checked version: {latest}; the official version may advance before installation. Updates are never installed automatically.", { current = current_version, latest = latest_version })),
+	}
 end
-local function confirm_auto_install(s: any)
-	cancel_flow(s)
-	s.update_confirm_seq = (s.update_confirm_seq or 0) + 1
-	local accept = "update-auto-install-" .. tostring(s.update_confirm_seq)
-	local snapshot = updates.get()
+function builders.auto_install_confirm_body(available_version: string?): {any}
 	local body = {
 		c.note(i18n.t("panel.updates.auto_confirm_body_1", "Installs the latest official main branch whenever a check finds a newer version, replacing plugin files and reloading the plugin (open Projects panes may close).")),
 		c.note(i18n.t("panel.updates.auto_confirm_body_2", "Linked development checkouts are never overwritten.")),
 		c.note(i18n.t("panel.updates.auto_confirm_body_3", "Installation waits for permanent chat deletion.")),
 		c.note(i18n.t("panel.updates.auto_confirm_body_4", "A failed automatic installation is not retried for the same version.")),
 	}
-	if snapshot.status == "available" and snapshot.latest_version then
-		table.insert(body, c.note(i18n.t("panel.updates.auto_confirm_available", "Version {version} is available and will install now.", { version = snapshot.latest_version })))
+	if available_version then
+		table.insert(body, c.note(i18n.t("panel.updates.auto_confirm_available", "Version {version} is available and will install now.", { version = available_version })))
 	end
-	s.confirm = {kind = "auto-install", title = i18n.t("panel.updates.auto_confirm_title", "Install updates automatically?"), body = body,
+	return body
+end
+local function confirm_update(s: any)
+	local snapshot = updates.get()
+	if snapshot.status ~= "available" or not snapshot.latest_version or snapshot.install_blocked then return end
+	cancel_flow(s)
+	s.update_confirm_seq = (s.update_confirm_seq or 0) + 1
+	local accept = "update-install-" .. tostring(s.update_confirm_seq)
+	s.confirm = {kind = "update", title = i18n.t("panel.updates.confirm_title", "Install latest official Projects plugin?"),
+		body = builders.update_confirm_body(snapshot.current_version, snapshot.latest_version),
+		buttons = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = accept, label = i18n.t("panel.updates.install_btn", "Install update"), variant = "primary"}}, focus = 1,
+		current_version = snapshot.current_version, version = snapshot.latest_version, accept = accept}
+end
+local function confirm_auto_install(s: any)
+	cancel_flow(s)
+	s.update_confirm_seq = (s.update_confirm_seq or 0) + 1
+	local accept = "update-auto-install-" .. tostring(s.update_confirm_seq)
+	local snapshot = updates.get()
+	local available_version = if snapshot.status == "available" and snapshot.latest_version then snapshot.latest_version else nil
+	s.confirm = {kind = "auto-install", title = i18n.t("panel.updates.auto_confirm_title", "Install updates automatically?"),
+		body = builders.auto_install_confirm_body(available_version),
 		buttons = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = accept, label = i18n.t("panel.updates.turn_on", "Turn on"), variant = "primary"}}, focus = 1,
-		accept = accept}
+		available_version = available_version, accept = accept}
 end
 local function hide_busy(s: any)
 	cancel_flow(s)
@@ -2373,6 +2472,7 @@ local function confirm_action(s: any, id: string)
 		if id ~= conf.accept then return end
 		local snapshot = updates.get()
 		if snapshot.status ~= "available" or snapshot.latest_version ~= conf.version or snapshot.install_blocked then
+			conf.error_kind = "available_changed"
 			conf.error = i18n.t("panel.updates.available_changed", "The available update changed. Cancel and review the latest version before installing.")
 			conf.buttons[2].disabled = true
 			conf.focus = 1
@@ -2386,6 +2486,7 @@ local function confirm_action(s: any, id: string)
 		if id ~= conf.accept then return end
 		local snapshot = updates.get()
 		if not snapshot.automatic or update_busy(snapshot) then
+			conf.error_kind = if not snapshot.automatic then "requires_auto_checks" else "in_progress"
 			conf.error = if not snapshot.automatic then i18n.t("panel.updates.requires_auto_checks", "Requires automatic checks.") else i18n.t("panel.updates.in_progress", "Update check or installation is in progress.")
 			conf.buttons[2].disabled = true
 			conf.focus = 1
@@ -3320,6 +3421,232 @@ local function dock_view(s: any): any?
 	end
 	return ui.col({ui.el("div", {key = "inspector", class = "tp-dock"}, kids)})
 end
+function builders.sync_picker_actions(p: any, fresh: {any})
+	local disabled: {[string]: any} = {}
+	for _, a in p.actions or {} do disabled[a.id] = a.disabled end
+	for _, a in fresh do if disabled[a.id] ~= nil then a.disabled = disabled[a.id] end end
+	p.actions = fresh
+end
+function builders.refresh_picker_locale(s: any, p: any)
+	local kind = p.kind
+	local data = p.data or {}
+	if kind == "new-chat" then
+		p.title = i18n.t("panel.bar.new_chat", "New chat")
+		p.subtitle = i18n.t("panel.picker.new_chat_subtitle", "Choose where this chat runs")
+		p.noun = i18n.t("panel.picker.place_noun", "places")
+		p.placeholder = i18n.t("panel.picker.filter_places", "Filter places")
+		p.items = builders.new_chat_items(s, data.suggested)
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = if data.choose then i18n.t("panel.launch.choose_harness", "Choose harness") else i18n.t("panel.launch.start_chat", "Start chat"), keys = {"enter"}, primary = true}})
+	elseif kind == "open-chats" then
+		p.title = i18n.t("panel.section.open_chats", "Open chats")
+		p.subtitle = i18n.t("panel.picker.open_chats_subtitle", "Switch to a chat running in a Tern tab")
+		p.noun = i18n.t("panel.picker.open_chats_noun", "open chats")
+		p.placeholder = i18n.t("panel.picker.filter_open_chats", "Filter open chats")
+		p.empty = i18n.t("panel.picker.open_chats_empty", "No open chats in this window.")
+		p.items = builders.open_chats_items(data.chats or {})
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = i18n.t("panel.picker.focus_chat", "Focus chat"), keys = {"enter"}, primary = true}})
+	elseif kind == "remote-add" then
+		p.title = i18n.t("panel.remote.add_title", "Add remote host")
+		p.noun = i18n.t("panel.remote.host_noun", "hosts")
+		p.placeholder = i18n.t("panel.remote.add_placeholder", "Filter hosts, or type user@host, IP or host:port")
+		p.subtitle = i18n.t("panel.remote.add_subtitle", "Mirrors this host's chat history locally and resumes chats over SSH. Pick a suggestion or type any SSH destination.")
+		for _, it in p.items or {} do
+			if it.typed then
+				it.detail = i18n.t("panel.remote.typed_detail", "Use this SSH host or IP")
+			elseif it.data and it.data.source == "ssh_config" then
+				it.detail = i18n.t("panel.remote.ssh_config_detail", "SSH host from ~/.ssh/config")
+			elseif it.data and it.data.source == "tern_host" then
+				it.detail = i18n.t("panel.remote.tern_host_detail", "Tern remote host")
+			elseif it.data and it.data.source == "tailscale" then
+				local detail = "Tailscale"
+				if it.data.online == true then detail ..= " · " .. i18n.t("panel.remote.tailscale_online", "online") elseif it.data.online == false then detail ..= " · " .. i18n.t("panel.remote.tailscale_offline", "offline") end
+				if type(it.data.ip) == "string" and it.data.ip ~= "" then detail ..= " · " .. it.data.ip end
+				it.detail = detail
+			end
+		end
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = i18n.t("panel.remote.add_host_btn", "Add host"), keys = {"enter"}, primary = true}})
+	elseif kind == "remote-folder-host" then
+		local launch = data.launch ~= nil
+		p.title = if launch then i18n.t("panel.remote.folder_host_title_launch", "New chat on a host") else i18n.t("panel.remote.folder_host_title_add", "Add remote folder")
+		p.subtitle = if launch then i18n.t("panel.remote.folder_host_subtitle_launch", "Choose the host this chat runs on.") else i18n.t("panel.remote.folder_host_subtitle_add", "Choose the host this project's remote chats run on.")
+		p.noun = i18n.t("panel.remote.host_noun", "hosts")
+		p.placeholder = i18n.t("panel.remote.filter_hosts", "Filter hosts")
+		p.empty = i18n.t("panel.remote.folder_host_empty", "No remote hosts yet. Choose Add remote host… above, or add one in Settings → Remote hosts.")
+		p.items = builders.remote_folder_host_items(s)
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.back", "Back"), keys = {"esc"}}, {id = "choose", label = i18n.t("panel.remote.choose_host", "Choose host"), keys = {"enter"}, primary = true}})
+	elseif kind == "remote-folder-path" then
+		local launch = data.launch ~= nil
+		local host = tostring(data.host or "")
+		p.title = if launch then i18n.t("panel.remote.folder_path_title_launch", "New chat on {host}", { host = host }) else i18n.t("panel.remote.folder_path_title_add", "Add remote folder on {host}", { host = host })
+		p.subtitle = i18n.t("panel.remote.folder_path_subtitle", "Pick a folder seen in this host's chats, or type an absolute path.")
+		p.noun = i18n.t("editor.browser_noun", "folders")
+		p.placeholder = i18n.t("panel.remote.folder_path_placeholder", "Type a remote path, like /home/you/app")
+		p.empty = i18n.t("panel.remote.folder_path_empty", "No folders seen on this host yet. Type an absolute path above.")
+		for _, it in p.items or {} do
+			if it.typed then
+				it.detail = i18n.t("panel.remote.folder_on_host", "Remote folder on {host}", { host = host })
+			elseif it.data and type(it.data.chats) == "number" then
+				it.detail = i18n.plural("panel.bar.chat_count", it.data.chats, "{count} chat", "{count} chats")
+			end
+		end
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.back", "Back"), keys = {"esc"}}, {id = "choose", label = if launch then i18n.t("panel.launch.start_chat", "Start chat") else i18n.t("editor.browser_add", "Add folder"), keys = {"enter"}, primary = true}})
+	elseif kind == "move" then
+		p.title = i18n.t("panel.picker.move_title", "Move to project")
+		p.noun = i18n.t("panel.picker.move_noun", "projects")
+		p.placeholder = i18n.t("panel.picker.filter_projects", "Filter projects")
+		local prefix = builders.move_prefix(s, data.chat)
+		if p.state == "ready" then
+			local items = table.clone(prefix)
+			for _, it in project_items(s.project_list or {}, nil) do table.insert(items, it) end
+			p.items = items
+		else
+			p.items = prefix
+		end
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = i18n.t("panel.picker.move_btn", "Move"), keys = {"enter"}, primary = true}})
+	elseif kind == "filter" then
+		p.title = i18n.t("panel.picker.filter_title", "Filter by project")
+		p.subtitle = i18n.t("panel.picker.filter_subtitle", "Search within a named project")
+		p.noun = i18n.t("panel.picker.move_noun", "projects")
+		p.placeholder = i18n.t("panel.picker.filter_projects", "Filter projects")
+		local prefix = builders.filter_prefix()
+		if p.state == "ready" then
+			local items = table.clone(prefix)
+			for _, it in project_items(s.project_list or {}, nil) do table.insert(items, it) end
+			p.items = items
+		else
+			p.items = prefix
+		end
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = i18n.t("panel.picker.filter_btn", "Filter"), keys = {"enter"}, primary = true}})
+	elseif kind == "harness" or kind == "default-harness" then
+		local is_default = kind == "default-harness"
+		local where = launch_label(s)
+		p.title = if is_default then i18n.t("panel.harness.default_title", "Default harness") else i18n.t("panel.bar.new_chat", "New chat")
+		local unavail = builders.default_unavailable_text(s)
+		p.subtitle = if is_default then i18n.t("panel.harness.default_subtitle", "Used when you start a new chat")
+			elseif unavail then unavail
+			elseif where then i18n.t("panel.launch.start_in", "Start in {name}", { name = where })
+			else i18n.t("panel.harness.choose_subtitle", "Choose a harness")
+		p.noun = i18n.t("panel.harness.noun", "harnesses")
+		p.placeholder = i18n.t("panel.harness.search_placeholder", "Search harnesses")
+		if data.launching then p.message = i18n.t("panel.launch.preparing", "Preparing launch…") end
+		p.items = if data.verified then builders.build_harness_items(s, is_default, data.harnesses or {}) else builders.build_harness_seeds(s, is_default)
+		builders.sync_picker_actions(p, builders.harness_actions(is_default))
+	elseif kind == "custom-commands" then
+		p.title = i18n.t("panel.harness.custom_commands_title", "Custom commands")
+		p.subtitle = i18n.t("panel.harness.custom_commands_subtitle", "Named commands appear in New chat with… and can be the default harness.")
+		p.noun = i18n.t("panel.harness.commands_noun", "commands")
+		p.placeholder = i18n.t("panel.harness.filter_commands", "Filter commands")
+		p.items = builders.custom_commands_items(s)
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.close", "Close"), keys = {"esc"}}, {id = "choose", label = i18n.t("common.open", "Open"), keys = {"enter"}, primary = true}})
+	elseif kind == "custom-command" then
+		local existing = if data.edit_id then custom_command_by_id(s, data.edit_id) else nil
+		p.title = if existing then i18n.t("panel.harness.edit_command_title", "Edit custom command") else i18n.t("panel.harness.add_command_title", "Add custom command")
+		p.subtitle = i18n.t("panel.harness.command_subtitle", "Command run when you start a new chat, e.g. omp-astra or omp-work --profile work.")
+		p.noun = i18n.t("panel.harness.commands_noun", "commands")
+		p.placeholder = i18n.t("panel.harness.command_placeholder", "Command, e.g. omp-astra")
+		builders.sync_picker_actions(p, builders.custom_command_actions(s, data.return_to, data.edit_id))
+	elseif kind == "archived" then
+		p.title = i18n.t("panel.archived.title", "Archived chats")
+		p.noun = i18n.t("panel.archived.noun", "archived chats")
+		p.placeholder = i18n.t("panel.archived.filter_placeholder", "Filter this page")
+		p.empty = i18n.t("panel.archived.empty", "No archived chats")
+		if p.state == "ready" then
+			local items = builders.archived_items(s)
+			p.items = items
+			p.subtitle = builders.archived_subtitle(s.archived_total or #items, data.offset or 0, #items)
+		else
+			p.subtitle = i18n.t("panel.archived.subtitle", "Hidden from lists and search")
+		end
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.close", "Close"), keys = {"esc"}}, {id = "archived-prev", label = i18n.t("panel.archived.prev", "Previous"), keys = {"ctrl+p"}, disabled = true}, {id = "archived-next", label = i18n.t("panel.archived.next", "Next"), keys = {"ctrl+n"}, disabled = true}, {id = "archived-delete", label = i18n.t("panel.archived.delete_permanently", "Delete permanently…"), keys = {if tern.runtime.os == "macos" then "cmd+backspace" else "ctrl+backspace"}, danger = true, ["end"] = true}, {id = "archived-restore", label = i18n.t("panel.archived.restore", "Restore"), keys = {"enter"}, primary = true}})
+	elseif kind == "ignored" then
+		p.title = i18n.t("panel.ignored.title", "Ignored source folders")
+		p.subtitle = i18n.t("panel.ignored.subtitle", "Each rule hides a folder and its subfolders. Rules are independent: unignoring a folder keeps it hidden while a parent folder stays ignored.")
+		p.noun = i18n.t("panel.ignored.noun", "ignored folders")
+		p.placeholder = i18n.t("panel.ignored.filter_placeholder", "Filter folders")
+		p.empty = i18n.t("panel.ignored.empty", "No ignored source folders. Use Ignore source folder… on a Discovered folder.")
+		if p.state == "ready" then p.items = builders.ignored_items(s.ignored_sources or {}) end
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.close", "Close"), keys = {"esc"}}, {id = "ignored-retry", label = i18n.t("common.retry", "Retry"), keys = {"ctrl+r"}, disabled = true}, {id = "unignore", label = i18n.t("panel.ignored.unignore", "Unignore"), keys = {"enter"}, primary = true}})
+	elseif kind == "launch-target" and data.project then
+		local items = {}
+		for _, t in project_launch_targets(data.project) do
+			table.insert(items, {id = t.id, label = t.label, detail = t.detail, icon = t.icon, data = t})
+		end
+		p.title = i18n.t("panel.launch.target_picker_title", "New chat in {name}", { name = project_name(data.project) })
+		p.subtitle = i18n.t("panel.launch.target_picker_subtitle", "Choose where this chat runs.")
+		p.noun = i18n.t("panel.launch.target_noun", "targets")
+		p.items = items
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = if data.choose then i18n.t("panel.launch.choose_harness", "Choose harness") else i18n.t("panel.launch.start_chat", "Start chat"), keys = {"enter"}, primary = true}})
+	elseif kind == "resume-placement" or kind == "new-chat-placement" then
+		p.title = if kind == "resume-placement" then i18n.t("panel.picker.placement_resume_title", "Resume chats in") else i18n.t("panel.picker.placement_new_title", "Open new chats in")
+		p.items = placement_items()
+		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.cancel", "Cancel")}, {id = "choose", label = i18n.t("common.select", "Select"), keys = {"enter"}, primary = true}})
+	end
+	picker.settle(p)
+end
+function builders.refresh_confirm_locale(s: any, conf: any)
+	local disabled: {[string]: any} = {}
+	for _, b in conf.buttons or {} do disabled[b.id] = b.disabled end
+	local function apply_btns(fresh: {any})
+		for _, b in fresh do if disabled[b.id] ~= nil then b.disabled = disabled[b.id] end end
+		conf.buttons = fresh
+	end
+	if conf.kind == "remove" and conf.project then
+		conf.title = i18n.t("panel.project.remove_title", "Remove “{name}”?", { name = project_name(conf.project) })
+		conf.body = {c.note(i18n.t("panel.project.remove_body", "The project is removed from your sidebar. Chats and source folders will not be deleted. Chats you moved here go back to matching by folder."))}
+		apply_btns({{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "remove-confirm", label = i18n.t("panel.project.remove_btn", "Remove project"), variant = "danger"}})
+	elseif conf.kind == "ignore" and conf.data then
+		conf.title = i18n.t("panel.ignored.confirm_title", "Ignore source folder?")
+		conf.body = builders.ignore_confirm_body(conf.data.path or "")
+		apply_btns({{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "ignore-confirm", label = i18n.t("panel.ignored.confirm_btn", "Ignore folder"), variant = "primary"}})
+	elseif conf.kind == "delete" and conf.chat then
+		conf.title = i18n.t("panel.delete.title", "Delete chat permanently?")
+		local body, btns = builders.delete_confirm_content(s, conf.chat, conf.preview, conf.preview_error)
+		conf.body = body
+		apply_btns(btns)
+	elseif conf.kind == "update" then
+		conf.title = i18n.t("panel.updates.confirm_title", "Install latest official Projects plugin?")
+		conf.body = builders.update_confirm_body(conf.current_version or s.update_snapshot.current_version, conf.version or "")
+		apply_btns({{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = conf.accept, label = i18n.t("panel.updates.install_btn", "Install update"), variant = "primary"}})
+		if conf.error_kind == "available_changed" then
+			conf.error = i18n.t("panel.updates.available_changed", "The available update changed. Cancel and review the latest version before installing.")
+		end
+	elseif conf.kind == "auto-install" then
+		conf.title = i18n.t("panel.updates.auto_confirm_title", "Install updates automatically?")
+		conf.body = builders.auto_install_confirm_body(conf.available_version)
+		apply_btns({{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = conf.accept, label = i18n.t("panel.updates.turn_on", "Turn on"), variant = "primary"}})
+		if conf.error_kind == "requires_auto_checks" then
+			conf.error = i18n.t("panel.updates.requires_auto_checks", "Requires automatic checks.")
+		elseif conf.error_kind == "in_progress" then
+			conf.error = i18n.t("panel.updates.in_progress", "Update check or installation is in progress.")
+		end
+	elseif conf.kind == "remote-forget" then
+		conf.title = i18n.t("panel.remote.forget_title", "Forget remote host “{host}”?", { host = conf.host or "" })
+		conf.body = {c.note(i18n.t("panel.remote.forget_body", "Removes this machine's mirror of the host's chats from the index. Nothing on the remote machine is deleted."))}
+		apply_btns({{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "forget-remote", label = i18n.t("panel.remote.forget_btn", "Forget"), variant = "danger"}})
+	elseif conf.kind == "launch" and conf.launch_meta then
+		local meta = conf.launch_meta
+		local title, body, btns = builders.launch_confirm_spec(s, meta.plan, meta.harness, meta.api_harness, meta.target)
+		conf.title = title; conf.body = body; apply_btns(btns)
+	elseif conf.kind == "missing-primary" then
+		conf.title = i18n.t("panel.launch.missing_primary_title", "Primary folder is unavailable")
+		conf.body = {c.note(conf.message or ""), c.note(i18n.t("panel.launch.missing_primary_body", "Edit the project to choose another primary source folder."))}
+		apply_btns({{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "edit-launch-project", label = i18n.t("panel.menu.edit_project", "Edit project…"), variant = "primary"}})
+	end
+end
+function builders.refresh_open_overlays(s: any)
+	if s.picker then builders.refresh_picker_locale(s, s.picker) end
+	if s.archived_picker then builders.refresh_picker_locale(s, s.archived_picker) end
+	if s.confirm then builders.refresh_confirm_locale(s, s.confirm) end
+	if s.menu and s.menu.target == nil then
+		s.menu.title = if s.menu.mode == "search" then i18n.t("panel.menu.search_options_title", "Search options") else i18n.t("panel.nav.projects", "Projects")
+	end
+	if s.editor and s.editor.browser then editor.sync_browser(s.editor) end
+	if s.preview then
+		if s.preview.no_selection then s.preview.hint = i18n.t("panel.preview.no_chat_selected", "No chat selected.") end
+		if not s.preview.has_custom_title then s.preview.title = preview_title(nil) end
+	end
+	workspaces.refresh_locale(s)
+end
 local function confirm_view(s: any): any
 	local conf = s.confirm
 	local busy = s.busy and conf.kind ~= "update" and conf.kind ~= "auto-install"
@@ -3551,11 +3878,13 @@ local panel: BlockDef<any> = {
 			if conf and conf.kind == "update" and (snapshot.status ~= "available" or snapshot.latest_version ~= conf.version or snapshot.install_blocked) then
 				conf.buttons[2].disabled = true
 				conf.focus = 1
+				conf.error_kind = "available_changed"
 				conf.error = i18n.t("panel.updates.available_changed", "The available update changed. Cancel and review the latest version before installing.")
 			end
 			if conf and conf.kind == "auto-install" and (not snapshot.automatic or update_busy(snapshot)) then
 				conf.buttons[2].disabled = true
 				conf.focus = 1
+				conf.error_kind = if not snapshot.automatic then "requires_auto_checks" else "in_progress"
 				conf.error = if not snapshot.automatic then i18n.t("panel.updates.requires_auto_checks", "Requires automatic checks.") else i18n.t("panel.updates.in_progress", "Update check or installation is in progress.")
 			end
 			s.cx:render()
@@ -3610,7 +3939,9 @@ local panel: BlockDef<any> = {
 		local current_locale = i18n.locale()
 		if s.locale ~= current_locale then
 			s.locale = current_locale
+			s.update_snapshot = updates.get()
 			rebuild(s)
+			builders.refresh_open_overlays(s)
 		end
 		-- `cx.cols` is a placeholder until the pane reports a resize; only trust reported widths.
 		local cols = s.cols or 44

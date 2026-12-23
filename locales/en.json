@@ -134,8 +134,9 @@
     }
   },
   "sidebar": {
-    "local_host_required": "Local host required",
-    "switch_local_host": "Switch to the local host.",
+    "this_host": "this host",
+    "remote_unavailable_title": "Projects isn't available on {host}",
+    "remote_unavailable_body": "Run `tern plugin install github.com/thegeneralist01/tern-projects` in a pane on {host}, then try again.",
     "unavailable_title": "Projects sidebar unavailable",
     "unavailable_body": "This tab cannot show a sidebar."
   },

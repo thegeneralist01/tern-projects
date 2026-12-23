@@ -17,6 +17,7 @@ def main() -> int:
     root = Path(__file__).resolve().parent.parent
     i18n_source = (root / "lib/i18n.luau").read_text(encoding="utf-8")
     source = (root / "lib/sidebar.luau").read_text(encoding="utf-8")
+    assert 'local i18n = require("./i18n")' in source, "lib/sidebar.luau must import ./i18n"
     source = source.replace('local i18n = require("./i18n")', f"local i18n = (function()\n{i18n_source}\nend)()", 1)
     fixture = r'''
 local assertions = 0
@@ -27,13 +28,14 @@ end
 
 local kv, timers, hooks, files = {}, {}, {}, {}
 local function encode_state(v)
-    return string.format("%s\t%s\t%s", tostring(v.open), tostring(v.width or ""), tostring(v.share or ""))
+    return string.format("%s\t%s\t%s\t%s", tostring(v.open), tostring(v.width or ""), tostring(v.share or ""), tostring(v.total or ""))
 end
 local function decode_state(text)
-    local o, w, sh = string.match(text, "^(.-)\t(.-)\t(.*)$")
+    local o, w, sh, tot = string.match(text, "^(.-)\t(.-)\t(.-)\t(.*)$")
     local t = {open = o == "true"}
     if w and w ~= "" then t.width = tonumber(w) end
     if sh and sh ~= "" then t.share = tonumber(sh) end
+    if tot and tot ~= "" then t.total = tonumber(tot) end
     return t
 end
 tern = {
@@ -58,6 +60,9 @@ local panes, tabs = {}, {{id = 1, session = 1}, {id = 2, session = 1}, {id = 3, 
 local next_pane, next_split = 100, 1
 local focused = 1
 local events, moves, ratios, created = {}, {}, {}, {}
+local current_host = {id = 0, name = "local", kind = "local", sessions = {1}}
+local block_types = {{kind = PANEL}}
+local sent_messages, toasts, remote_cols_store, remote_panes = {}, {}, {}, {}
 
 local function find_pane(id) for _, p in panes do if p.pane == id then return p end end end
 local function find_tab(id) for _, t in tabs do if t.id == id then return t end end end
@@ -69,7 +74,13 @@ local function sync_cols(tab, total)
         if not node then return end
         if node.pane then
             local p = find_pane(node.pane)
-            if p then p.cols = width end
+            if p then
+                p.cols = width
+                if p.block == PANEL then
+                    if remote_panes[node.pane] then remote_cols_store[node.pane] = width
+                    else files["/test/sidebar-cols-" .. node.pane] = tostring(width) end
+                end
+            end
             return
         end
         if node.split == "right" then
@@ -124,15 +135,24 @@ local function set_ratio_in(node, split, ratio)
     return set_ratio_in(node[1], split, ratio) or set_ratio_in(node[2], split, ratio)
 end
 
-local cx = {
-    hosts = {current = function() return {kind = "local", sessions = {1}} end},
-    toast = function() end,
+local cx
+cx = {
+    hosts = {
+        current = function() return current_host end,
+        send = function(_, host, data, _opts)
+            table.insert(sent_messages, {host = host, op = data and data.op, pane = data and data.pane})
+            local answer = {cols = remote_cols_store[data and data.pane] or 0}
+            return { next = function(_, cb) cb(answer, nil, cx) end }
+        end,
+    },
+    toast = function(_, level, text, sub) table.insert(toasts, {level = level, text = text, sub = sub}) end,
     new_block = function(_, kind, args, _how, opts)
         local tp = find_pane(opts.target)
         if not tp then return nil end
         local tab = find_tab(tp.tab)
         local id = next_pane; next_pane += 1
         table.insert(panes, {pane = id, block = kind, kind = "plugin", tab = tp.tab, cwd = args[2] or "", title = "Projects"})
+        if current_host.kind ~= "local" then remote_panes[id] = true end
         local root, ok = insert_beside(tab.root, opts.target, id, opts.dir or "left", opts.ratio or 0.5)
         assert(ok, "insert beside target")
         tab.root = root
@@ -198,6 +218,7 @@ local cx = {
             return {tab = tab, root = t.root, floats = {}, zoomed = false, focus = focused or 0}
         end,
         event = function(_, pane, ev) table.insert(events, {pane = pane, act = ev.act, value = ev.value}) end,
+        block_types = function() return block_types end,
     },
 }
 
@@ -233,7 +254,7 @@ local function has(list, pane, act)
     return false
 end
 local function near(a, b) return type(a) == "number" and math.abs(a - b) < 0.002 end
-local function saved_state() return decode_state(files["/test/sidebar-window.json"] or "true\t\t") end
+local function saved_state() return decode_state(files["/test/sidebar-window.json"] or "true\t\t\t") end
 
 panes = {
     {pane = 1, block = "terminal", kind = "terminal", tab = 1, cwd = "/one"},
@@ -335,6 +356,36 @@ hooks.split_resized({tab = 2, split = split2, ratio = 0.35}, cx); run_soon(); ru
 check(saved_state().width == 70, "a dragged width is remembered in columns")
 check(#ratios == 1 and ratios[1].tab == 1 and near(ratios[1].ratio, 0.35), "the new share applies to the other tab's panel")
 check(#moves == 0, "no move was ever needed")
+
+-- A background tab's panel keeps its old reported width until shown. Visiting it
+-- after a drag must use the known window total instead of correcting the stale width.
+files["/test/sidebar-cols-" .. a] = "64"
+ratios = {}
+focused = 1
+hooks.focus({pane = 1, tab = 1}, cx); run_soon(); run_settle()
+check(#ratios == 0, "visiting a tab with a stale panel width does not resize it")
+check(#moves == 0, "no move on the stale-width tab switch")
+
+-- Remote host: the panel lives on the remote host, and its width comes from that host's host half.
+current_host = {id = 1, name = "devbox", kind = "remote", sessions = {99}}
+block_types = {{kind = PANEL}}
+created, events, ratios, moves, sent_messages, toasts = {}, {}, {}, {}, {}, {}
+focused = 3
+sidebar.show(cx, "projects", "/remote")
+check(#created == 1 and created[1].tab == 3, "showing on a remote host creates a panel in its tab")
+local rp = created[1].pane
+check(tabs[1].root.split ~= nil and tabs[2].root.split ~= nil, "remote host panels do not touch local tabs")
+hooks.focus({pane = rp, tab = 3}, cx); run_soon(); run_settle()
+check(#sent_messages >= 1 and sent_messages[1].host == 1, "remote panel width is requested from the host half")
+check(not files["/test/sidebar-cols-" .. rp], "remote panel width is not read from a local file")
+check(tabs[3].root.split == "right" and tabs[3].root[1].pane == rp, "remote tab's panel is leftmost")
+
+-- A remote host without the plugin host half gets an actionable message.
+block_types = {}
+created, toasts = {}, {}
+check(sidebar.show(cx, "projects", "/remote") == nil, "missing remote host half refuses to show")
+check(#created == 0, "no panel is created without the remote host half")
+check(#toasts == 1 and string.find(toasts[1].text, "isn't available on devbox", 1, true) ~= nil, "remote host toast explains how to install")
 print("Sidebar: " .. tostring(assertions) .. " assertions passed (no terminal or window)")
 '''.replace("__SOURCE__", source)
     with tempfile.TemporaryDirectory(prefix="sidebar-") as directory:

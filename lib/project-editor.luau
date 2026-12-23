@@ -293,6 +293,10 @@ function editor.sync_browser(d: any)
 	local b = d.browser
 	if not b then return end
 	local p = b.picker
+	p.title = if d.launch_only then i18n.t("editor.browser_title_launch", "New chat") else i18n.t("editor.browser_title_add", "Add folder")
+	p.subtitle = if d.launch_only then i18n.t("editor.browser_subtitle_launch", "Choose a starting folder") elseif string.match(d.name.text, "%S") then i18n.t("editor.browser_subtitle_named", "To {name}", { name = d.name.text }) else i18n.t("editor.browser_subtitle_default", "Choose a source folder")
+	p.noun = i18n.t("editor.browser_noun", "folders")
+	p.placeholder = i18n.t("editor.browser_placeholder", "Type a path, like ~/work/app")
 	local q = string.lower(b.filter or "")
 	local items = {}
 	if q == "" and b.listing then
