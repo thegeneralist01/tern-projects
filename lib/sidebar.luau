@@ -28,6 +28,7 @@ local checked_reload = false
 -- Tab id -> its panel pane when the sidebar was last reconciled.
 local known: {[number]: number} = {}
 local cols_by_panel: {[number]: number} = {}
+local pending_cols: {[number]: number} = {}
 local cols_tries: {[number]: number} = {}
 local applied_by_panel: {[number]: number} = {}
 local last_cols: number? = nil
@@ -100,6 +101,17 @@ local function write_width(cols: number)
 	load_state().width = math.clamp(math.floor(cols + 0.5), MIN_COLS, MAX_COLS)
 	save_state()
 end
+local function read_total(): number?
+	local s = load_state()
+	if type(s.total) == "number" and s.total >= 20 then return s.total end
+	return nil
+end
+local function write_total(total: number)
+	if total >= 20 then
+		load_state().total = total
+		save_state()
+	end
+end
 local function panel_cols(pane: number): number?
 	if tern.plugin and tern.plugin.data and tern.fs and tern.fs.read then
 		local ok, text = pcall(tern.fs.read, tern.plugin.data .. "/sidebar-cols-" .. tostring(pane), 32)
@@ -149,14 +161,9 @@ local function local_tabs(cx: any): {any}
 	return out
 end
 
--- The live pane width is authoritative; the panel's reported width is only a fallback.
-local function pane_cols_of(cx: any, pane: number): number?
-	local ok, infos = pcall(function() return cx.session:panes() end)
-	if ok and type(infos) == "table" then
-		for _, p in infos do
-			if p.pane == pane and type(p.cols) == "number" and p.cols > 0 then return math.floor(p.cols + 0.5) end
-		end
-	end
+-- PaneInfo carries no columns; the block's resize callback is the only source.
+-- A background tab's panel keeps its last reported width until it is shown.
+local function pane_cols_of(_cx: any, pane: number): number?
 	return panel_cols(pane)
 end
 
@@ -433,6 +440,8 @@ follow = function(cx: any)
 		local cols = pane_cols_of(cx, panel)
 		local prev_cols = cols_by_panel[panel]
 		if cols then cols_by_panel[panel] = cols; last_cols = cols end
+		local ready = false
+		local total: number? = nil
 		if cols == nil then
 			-- The panel may mount after the first event; retry briefly so it
 			-- learns its real width instead of using the narrow fallback.
@@ -443,16 +452,29 @@ follow = function(cx: any)
 					if fresh then follow(fresh) end
 				end)
 			end
-		elseif prev_cols ~= cols then
-			-- A freshly split panel can report the whole tab for a frame; wait
-			-- for its width to settle before deriving the window's column total.
+		elseif prev_cols ~= cols and not (prev_cols == nil and read_total() ~= nil) then
+			-- A freshly split or shown panel can report a stale or whole-tab
+			-- width for a frame; wait for it to settle before deriving the total.
 			cols_tries[panel] = nil
+			pending_cols[panel] = cols
 			tern.timer(150, function(fresh: any)
 				if fresh then follow(fresh) end
 			end)
 		else
 			cols_tries[panel] = nil
-			local total = panel_total(cols, share)
+			ready = true
+			if pending_cols[panel] == cols then
+				pending_cols[panel] = nil
+				total = panel_total(cols, share)
+				if total then write_total(total) end
+			else
+				-- A background tab's panel keeps its last reported width until
+				-- shown; use the window total learned from the shown panel so
+				-- the first visit after a drag never corrects a stale width.
+				total = read_total() or panel_total(cols, share)
+			end
+		end
+		if ready then
 			local applied = applied_by_panel[panel]
 			local dragged = applied ~= nil and math.abs(share - applied) > WIDTH_TOLERANCE
 			if share > 0.01 and share < 0.9 and math.abs(share - read_share()) > 0.02 then

@@ -24,13 +24,14 @@ end
 
 local kv, timers, hooks, files = {}, {}, {}, {}
 local function encode_state(v)
-    return string.format("%s\t%s\t%s", tostring(v.open), tostring(v.width or ""), tostring(v.share or ""))
+    return string.format("%s\t%s\t%s\t%s", tostring(v.open), tostring(v.width or ""), tostring(v.share or ""), tostring(v.total or ""))
 end
 local function decode_state(text)
-    local o, w, sh = string.match(text, "^(.-)\t(.-)\t(.*)$")
+    local o, w, sh, tot = string.match(text, "^(.-)\t(.-)\t(.-)\t(.*)$")
     local t = {open = o == "true"}
     if w and w ~= "" then t.width = tonumber(w) end
     if sh and sh ~= "" then t.share = tonumber(sh) end
+    if tot and tot ~= "" then t.total = tonumber(tot) end
     return t
 end
 tern = {
@@ -66,7 +67,10 @@ local function sync_cols(tab, total)
         if not node then return end
         if node.pane then
             local p = find_pane(node.pane)
-            if p then p.cols = width end
+            if p then
+                p.cols = width
+                if p.block == PANEL then files["/test/sidebar-cols-" .. node.pane] = tostring(width) end
+            end
             return
         end
         if node.split == "right" then
@@ -230,7 +234,7 @@ local function has(list, pane, act)
     return false
 end
 local function near(a, b) return type(a) == "number" and math.abs(a - b) < 0.002 end
-local function saved_state() return decode_state(files["/test/sidebar-window.json"] or "true\t\t") end
+local function saved_state() return decode_state(files["/test/sidebar-window.json"] or "true\t\t\t") end
 
 panes = {
     {pane = 1, block = "terminal", kind = "terminal", tab = 1, cwd = "/one"},
@@ -332,6 +336,15 @@ hooks.split_resized({tab = 2, split = split2, ratio = 0.35}, cx); run_soon(); ru
 check(saved_state().width == 70, "a dragged width is remembered in columns")
 check(#ratios == 1 and ratios[1].tab == 1 and near(ratios[1].ratio, 0.35), "the new share applies to the other tab's panel")
 check(#moves == 0, "no move was ever needed")
+
+-- A background tab's panel keeps its old reported width until shown. Visiting it
+-- after a drag must use the known window total instead of correcting the stale width.
+files["/test/sidebar-cols-" .. a] = "64"
+ratios = {}
+focused = 1
+hooks.focus({pane = 1, tab = 1}, cx); run_soon(); run_settle()
+check(#ratios == 0, "visiting a tab with a stale panel width does not resize it")
+check(#moves == 0, "no move on the stale-width tab switch")
 print("Sidebar: " .. tostring(assertions) .. " assertions passed (no terminal or window)")
 '''.replace("__SOURCE__", source)
     with tempfile.TemporaryDirectory(prefix="sidebar-") as directory:
