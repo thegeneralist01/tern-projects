@@ -24,7 +24,8 @@ cargo clippy --locked --manifest-path indexer/Cargo.toml --all-targets -- -D cli
 python3 scripts/check-luau.py                          # Requires luau-compile 0.745
 python3 scripts/test_i18n.py                           # Requires Luau CLI 0.745; catalog parity + locale adaptation
 python3 scripts/test_chat_launch.py                    # Requires Luau CLI 0.745
-python3 scripts/test_recents.py                        # Requires Luau CLI 0.745; Recents scope, no model
+python3 scripts/test_recents.py                        # Requires Luau CLI 0.745; Recents scope and indexed chat unread actions
+python3 scripts/test_live_agents.py                    # Requires Luau CLI 0.745; unread marks and tab acknowledgements
 python3 scripts/test_follow_cwd.py                   # Requires Luau CLI 0.745; panel folder follows the tab's terminal, no window
 luau scripts/test_open_chats.luau                    # Requires Luau CLI 0.745; Open chats terminal fallback, no window
 python3 scripts/test_sidebar.py                      # Requires Luau CLI 0.745; per-tab sidebar panels, no moves or resizes on tab switch

@@ -33,6 +33,7 @@ pub enum Request {
         uid: String,
         pinned: Option<bool>,
         archived: Option<bool>,
+        unread: Option<bool>,
         assignment: Option<Assignment>,
     },
     Archived {
@@ -191,7 +192,7 @@ impl Library {
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
         conn.pragma_update(None, "foreign_keys", true)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version < 3 {
+        if version < 4 {
             // Recheck under the write lock before initializing or migrating.
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -213,7 +214,7 @@ impl Library {
                     PRAGMA user_version=1;")?;
             } else {
                 anyhow::ensure!(
-                    (1..=3).contains(&version),
+                    (1..=4).contains(&version),
                     "unsupported library schema version {version}; library was not overwritten"
                 );
             }
@@ -237,11 +238,18 @@ impl Library {
                     PRAGMA user_version=3;",
                 )?;
             }
+            if version < 4 {
+                validate_library(&tx)?;
+                tx.execute_batch(
+                    "ALTER TABLE chat_state ADD COLUMN unread_ms INTEGER;
+                    PRAGMA user_version=4;",
+                )?;
+            }
             validate_library(&tx)?;
             tx.commit()?;
         } else {
             anyhow::ensure!(
-                version == 3,
+                version == 4,
                 "unsupported library schema version {version}; library was not overwritten"
             );
             validate_library(&conn)?;
@@ -459,6 +467,7 @@ impl Library {
         uid: &str,
         pinned: Option<bool>,
         archived: Option<bool>,
+        unread: Option<bool>,
         assignment: Option<Assignment>,
     ) -> Result<Value> {
         anyhow::ensure!(!uid.is_empty(), "missing chat UID");
@@ -489,6 +498,9 @@ impl Library {
         }
         if let Some(archived) = archived {
             tx.execute("UPDATE chat_state SET archived_ms=CASE WHEN ? THEN COALESCE(archived_ms,?) ELSE NULL END WHERE uid=?", params![archived,now_ms(),uid])?;
+        }
+        if let Some(unread) = unread {
+            tx.execute("UPDATE chat_state SET unread_ms=CASE WHEN ? THEN COALESCE(unread_ms,?) ELSE NULL END WHERE uid=?", params![unread,now_ms(),uid])?;
         }
         if let Some(a) = assignment {
             tx.execute(
@@ -612,6 +624,7 @@ fn validate_schema(conn: &Connection) -> Result<()> {
                 ("project_id", "INTEGER", 0),
                 ("pinned_ms", "INTEGER", 0),
                 ("archived_ms", "INTEGER", 0),
+                ("unread_ms", "INTEGER", 0),
             ],
         ),
         ("settings", &[("key", "TEXT", 1), ("value", "TEXT", 0)]),
@@ -625,6 +638,11 @@ fn validate_schema(conn: &Connection) -> Result<()> {
         {
             continue;
         }
+        let expected = if *table == "chat_state" && version < 4 {
+            &expected[..expected.len() - 1]
+        } else {
+            *expected
+        };
         let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
         let columns = stmt
             .query_map([], |r| {
@@ -637,7 +655,7 @@ fn validate_schema(conn: &Connection) -> Result<()> {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         anyhow::ensure!(
             columns.len() == expected.len()
-                && columns.iter().zip(*expected).all(|(actual, expected)| {
+                && columns.iter().zip(expected).all(|(actual, expected)| {
                     actual.0 == expected.0
                         && actual.1.eq_ignore_ascii_case(expected.1)
                         && actual.2 == expected.2

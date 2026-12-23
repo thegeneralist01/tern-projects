@@ -80,6 +80,8 @@ jobs:
         run: python3 scripts/test_follow_cwd.py
       - name: Check Open chats terminal fallback
         run: luau scripts/test_open_chats.luau
+      - name: Check Open chats unread acknowledgements
+        run: python3 scripts/test_live_agents.py
       - name: Check optional Workspaces behavior and safety
         run: python3 scripts/test-workspaces.py
       - name: Check workspace agent tracking
