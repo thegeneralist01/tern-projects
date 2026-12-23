@@ -1430,7 +1430,7 @@ end
 function builders.build_harness_seeds(s: any, is_default: boolean): {any}
 	local seeds = {}
 	if is_default then table.insert(seeds, {id = "ask", label = i18n.t("panel.harness.ask_every_time", "Ask every time"), icon = "help", disabled = true}) end
-	for _, id in {"omp", "claude", "codex", "pi", "opencode", "cursor"} do table.insert(seeds, {id = id, label = fmt.agent_label(id), icon = fmt.agent_icon(id), disabled = true}) end
+	for _, id in {"omp", "claude", "codex", "pi", "opencode", "cursor", "agy"} do table.insert(seeds, {id = id, label = fmt.agent_label(id), icon = fmt.agent_icon(id), disabled = true}) end
 	table.insert(seeds, {id = "terminal", label = i18n.t("agent.terminal", "Terminal"), icon = "terminal", disabled = true})
 	for _, c in custom_commands(s) do table.insert(seeds, {id = "custom:" .. c.id, label = c.name or c.command, icon = "terminal", disabled = true}) end
 	table.insert(seeds, {id = "add-custom", label = i18n.t("panel.harness.add_custom", "Add custom command…"), icon = "plus", disabled = true})
@@ -1867,8 +1867,8 @@ local function menu_entries(s: any, key: string): {string}
 	if row.kind == "session" then
 		local remote = type(row.ref.host) == "string" and row.ref.host ~= ""
 		local ids = {"resume", "copy-resume-command", "copy-chat-id", "-", if row.ref.pinned then "unpin" else "pin", "move-to-project…", if row.ref.archived then "restore" else "archive", "-", if s.mode == "search" then "search-options" else "panel-options"}
-		-- Remote chats live on another machine: deletion is refused, so the action is not offered.
-		if not remote then table.insert(ids, "-"); table.insert(ids, "delete-permanently…") end
+		-- Remote stores and Antigravity history are read-only.
+		if not remote and row.ref.agent ~= "agy" then table.insert(ids, "-"); table.insert(ids, "delete-permanently…") end
 		if previewable(row.ref) then table.insert(ids, 2, "preview") end
 		if sv.pr_for_chat(s.prs, row.ref) then table.insert(ids, 2, "open-pr") end
 		return ids

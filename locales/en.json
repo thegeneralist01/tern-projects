@@ -1,7 +1,7 @@
 {
   "manifest": {
     "name": "Projects",
-    "description": "Curated multi-folder projects, pinned chats and history search across Codex, Claude Code, OMP, Pi, OpenCode and Cursor.",
+    "description": "Curated multi-folder projects, pinned chats and history search across Codex, Claude Code, OMP, Pi, OpenCode, Cursor and Antigravity CLI.",
     "blocks": {
       "panel": {
         "title": "Projects"

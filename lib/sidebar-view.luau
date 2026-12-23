@@ -28,13 +28,14 @@ end
 -- stable palette color keyed by the pane when the command is not a known harness.
 local HARNESS_MAP: {[string]: string} = {
 	omp = "omp", claude = "claude", codex = "codex", pi = "pi", opencode = "opencode",
-	["cursor-agent"] = "cursor", cursor = "cursor", agent = "cursor",
+	["cursor-agent"] = "cursor", cursor = "cursor", agent = "cursor", agy = "agy", ["agy.exe"] = "agy",
 }
 local HARNESS_TONES = { "accent", "warning", "success", "info", "user" }
 function v.row_agent(row: any): (string?, string, string)
 	local cmd = string.lower(tostring(row.command or ""))
 	local base = string.match(cmd, "([^/\\]+)$") or cmd
 	local id = HARNESS_MAP[base]
+	if not id and (string.find(cmd, "^agy ") or string.find(cmd, "[/\\]agy ") or string.find(cmd, "^agy%.exe ") or string.find(cmd, "[/\\]agy%.exe ")) then id = "agy" end
 	if id == nil then
 		for _, key in { "claude", "codex", "omp", "opencode", "cursor" } do
 			if string.find(cmd, key, 1, true) then id = key; break end

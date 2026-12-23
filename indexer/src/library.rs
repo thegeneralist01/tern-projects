@@ -672,7 +672,7 @@ fn validate_harness(v: &Value, commands: &[CustomCommand]) -> Result<()> {
     let Some(value) = v.as_str() else {
         bail!("invalid default harness");
     };
-    if ["omp", "claude", "codex", "pi", "opencode", "cursor", "terminal"].contains(&value) {
+    if ["omp", "claude", "codex", "pi", "opencode", "cursor", "agy", "terminal"].contains(&value) {
         return Ok(());
     }
     if let Some(id) = value.strip_prefix("custom:") {
