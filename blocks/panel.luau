@@ -471,7 +471,7 @@ local function sync_remote_path_item(p: any, text: string)
 	local path = trim_text(text)
 	if not valid_remote_path(path) then picker.settle(p); return end
 	for _, it in p.items do if it.data and it.data.path == path then picker.settle(p); return end end
-	table.insert(p.items, {id = "typed:" .. path, label = path, detail = "Remote folder on " .. tostring(p.data and p.data.host or ""), icon = "server", typed = true, data = {path = path}})
+	table.insert(p.items, {id = "typed:" .. path, label = path, detail = i18n.t("panel.remote.folder_on_host", "Remote folder on {host}", { host = tostring(p.data and p.data.host or "") }), icon = "server", typed = true, data = {path = path}})
 	picker.settle(p)
 end
 
@@ -488,7 +488,7 @@ local function parse_tailscale_hosts(raw: string): {any}
 			if type(host) == "string" and host ~= "" and valid_remote_host(host) then
 				local ip = type(peer.TailscaleIPs) == "table" and peer.TailscaleIPs[1] or nil
 				local detail = "Tailscale"
-				if peer.Online == true then detail ..= " · online" elseif peer.Online == false then detail ..= " · offline" end
+				if peer.Online == true then detail ..= " · " .. i18n.t("panel.remote.tailscale_online", "online") elseif peer.Online == false then detail ..= " · " .. i18n.t("panel.remote.tailscale_offline", "offline") end
 				if type(ip) == "string" and ip ~= "" then detail ..= " · " .. ip end
 				table.insert(out, {id = host, label = if type(peer.HostName) == "string" and peer.HostName ~= "" then peer.HostName else host, detail = detail, icon = "server"})
 			end
@@ -1730,8 +1730,8 @@ start_launch = function(s: any, choose: boolean)
 	if string.sub(default, 1, 7) == "custom:" then
 		local c = custom_for_harness(s, default)
 		if not c or type(c.command) ~= "string" or trim_text(c.command) == "" then
-			s.default_unavailable = "That custom command is missing. Choose another or add it in Settings → Custom commands."
-			toast(s, "error", "Custom command isn't set", "Add it in Settings → Custom commands.")
+			s.default_unavailable = i18n.t("panel.harness.custom_missing_banner", "That custom command is missing. Choose another or add it in Settings → Custom commands.")
+			toast(s, "error", i18n.t("panel.harness.custom_not_set_title", "Custom command isn't set"), i18n.t("panel.harness.custom_not_set_body", "Add it in Settings → Custom commands."))
 			harness_picker(s, "launch")
 			return
 		end
@@ -1748,7 +1748,7 @@ local function new_chat(s: any, key: string?, choose: boolean)
 		if target_row and target_row.kind == "project" and s.view == "discovered" and type(target_row.ref.host) == "string" and target_row.ref.host ~= "" and type(target_row.ref.root) == "string" and target_row.ref.root ~= "" then
 			local p = target_row.ref
 			cancel_flow(s)
-			s.launch_target = {label = project_name(p) .. " on " .. p.host, host = p.host, path = p.root, folders = 1}
+			s.launch_target = {label = i18n.t("panel.launch.label_on_host", "{name} on {host}", { name = project_name(p), host = p.host }), host = p.host, path = p.root, folders = 1}
 			start_launch(s, choose)
 			return
 		end
@@ -1791,7 +1791,7 @@ end
 
 -- Menus and confirmations -------------------------------------------------------------------
 
--- One action list per row kind; "-" marks a separator in the keyboard menu (native menus skip it).
+-- One action list per row kind; "-" marks a separator in both keyboard and native menus.
 local function menu_entries(s: any, key: string): {string}
 	local row = s.rows[key]
 	if not row then return {} end
@@ -1862,6 +1862,23 @@ local MENU_META: {[string]: any} = {
 	["live-copy-cwd"] = {key = "panel.menu.live_copy_cwd", label = "Copy folder", icon = "copy"},
 	["pr-refresh"] = {key = "panel.menu.pr_refresh", label = "Refresh pull requests", icon = "redo"},
 }
+local function native_menu(s: any, key: string): {any}
+	local out: {any} = {}
+	for _, id in menu_entries(s, key) do
+		if id == "-" then
+			table.insert(out, "-")
+		else
+			local meta = MENU_META[id] or {label = id}
+			local label = if meta.key then i18n.t(meta.key, meta.label) else meta.label
+			local entry: {[string]: any} = {id = id, label = label}
+			if meta.icon then entry.icon = meta.icon end
+			if meta.hint then entry.keys = meta.hint end
+			if meta.tone == "error" then entry.danger = true end
+			table.insert(out, entry)
+		end
+	end
+	return out
+end
 local function open_menu(s: any, key: string?)
 	key = key or s.sel
 	cancel_flow(s)
@@ -2890,11 +2907,9 @@ local function list_view(s: any): any
 					if #parts > 0 then props.detail = parts end
 					props.role = if child then "tern-projects.child" else "tern-projects.chat"
 				end
-				local menu = {}
-				for _, id in menu_ids(s, key) do table.insert(menu, id) end
 				-- Single click selects; double-click sends activate (and Enter activates the selection),
 				-- opening or resuming the chat. No click action, so select is not replaced.
-				props.actions = {menu = menu}
+				props.actions = {menu = native_menu(s, key)}
 			elseif row.kind == "live" then
 				local st = sv.live_state(r, os.time())
 				local agent, fallback_icon, fallback_tone = sv.row_agent(r)
@@ -2920,7 +2935,7 @@ local function list_view(s: any): any
 				if #parts > 0 then props.detail = parts end
 				props.title = (r.title or "") .. " · " .. fmt.path(r.cwd or "") .. " · " .. st.text .. (if r.focused then " · " .. i18n.t("state.current_title", "Current") else "")
 				props.role = if r.focused then "tern-projects.live-current" else "tern-projects.live"
-				props.actions = {click = "focus-live=" .. tostring(r.pane), dblclick = "ignore", menu = menu_ids(s, key)}
+				props.actions = {click = "focus-live=" .. tostring(r.pane), dblclick = "ignore", menu = native_menu(s, key)}
 			elseif row.kind == "pr" then
 				local pr = r.pr
 				props.icon = "merge"
@@ -2937,7 +2952,7 @@ local function list_view(s: any): any
 				if #parts > 0 then props.detail = parts end
 				props.title = pr.title or ("PR #" .. tostring(pr.number))
 				props.role = "tern-projects.pr"
-				props.actions = {click = "open-pr=" .. fmt.pct(pr.url or ""), dblclick = "ignore", menu = menu_ids(s, key)}
+				props.actions = {click = "open-pr=" .. fmt.pct(pr.url or ""), dblclick = "ignore", menu = native_menu(s, key)}
 			elseif row.kind == "prmore" then
 				props.icon = "merge"; props.label = i18n.t("panel.rows.more_prs", "+{count} more pull requests", { count = r.count }); props.role = "tern-projects.more"
 				props.actions = {click = "activate=" .. fmt.pct(key)}
@@ -2986,7 +3001,7 @@ local function list_view(s: any): any
 				end
 				props.title = title_text
 				props.role = if open then "tern-projects.project-open" else "tern-projects.project"
-				props.actions = {click = "activate=" .. fmt.pct(key), dblclick = "ignore", menu = menu_ids(s, key)}
+				props.actions = {click = "activate=" .. fmt.pct(key), dblclick = "ignore", menu = native_menu(s, key)}
 			elseif row.kind == "more" then
 				props.icon = "chev"; props.label = i18n.t("panel.rows.show_more", "Show {count} more", { count = r.count }); props.role = "tern-projects.more"
 				props.actions = {click = "activate=" .. fmt.pct(key)}
@@ -3137,10 +3152,12 @@ local function remote_view(s: any): any
 	return ui.el("div", {class = "tp-card"}, rows)
 end
 local function prs_description(s: any): string
-	if s.prs_loading then return "Loading pull requests from GitHub…" end
+	if s.prs_loading then return i18n.t("panel.prs.loading_gh", "Loading pull requests from GitHub…") end
 	if s.prs_error then return fmt.error(s.prs_error) end
 	if s.prs_gh == "ok" then
-		return "Showing PR state from gh" .. (if s.prs_at then " · updated " .. fmt.ago(s.prs_at * 1000) else "")
+		return if s.prs_at
+			then i18n.t("panel.prs.showing_gh_updated", "Showing PR state from gh · updated {ago}", { ago = fmt.ago(s.prs_at * 1000) })
+			else i18n.t("panel.prs.showing_gh", "Showing PR state from gh")
 	elseif s.prs_gh == "missing" then
 		return i18n.t("panel.prs.install_gh", "Install GitHub CLI (gh) to show pull requests on chats and projects.")
 	elseif s.prs_gh == "unauthenticated" then

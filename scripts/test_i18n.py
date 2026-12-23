@@ -258,7 +258,8 @@ check(registered_commands.projects.title == "项目", "window updates command ti
 check(registered_commands.search.title == "项目：搜索", "window updates search command title to zh-Hans")
 
 -- 4. panel.luau rebuilds cached headers automatically when locale changes before view()
-local cx = {pane = 1, render = function() end, frame = function() end, toast = function() end, open = function() end, copy = function() end}
+local opened_urls = {}
+local cx = {pane = 1, render = function() end, frame = function() end, toast = function() end, open = function(_, url) table.insert(opened_urls, url) end, copy = function() end}
 active_locale = "en"
 local s = modules.panel.init(cx, {"projects", "/tmp"}, nil)
 check(s.rows["h:live"].ref.label == "Open chats", "panel starts in English")
@@ -277,6 +278,138 @@ active_locale = "en"
 modules.panel.view(s, cx)
 check(s.rows["h:live"].ref.label == "Open chats", "panel switches live header back to English")
 check(modules.panel.title(s) == "Projects", "panel title switches back to English")
+
+-- 5. Native right-click menus (actions.menu) use localized labels and preserve action IDs
+local function find_item(node, target_key)
+    if type(node) ~= "table" then return nil end
+    if node.kind == "item" and node.props and node.props.key == target_key then return node end
+    if type(node.children) == "table" then
+        for _, child in node.children do
+            local found = find_item(child, target_key)
+            if found then return found end
+        end
+    else
+        for _, child in node do
+            if type(child) == "table" then
+                local found = find_item(child, target_key)
+                if found then return found end
+            end
+        end
+    end
+    return nil
+end
+
+local function find_menu_entry(menu, id)
+    for _, entry in menu do
+        if type(entry) == "table" and entry.id == id then return entry end
+    end
+    return nil
+end
+
+local function has_separator(menu)
+    for _, entry in menu do
+        if entry == "-" then return true end
+    end
+    return false
+end
+
+local function check_structured_menu(menu, label)
+    check(type(menu) == "table" and #menu > 0, label .. " menu is non-empty")
+    for _, entry in menu do
+        check(
+            entry == "-" or (type(entry) == "table" and type(entry.id) == "string" and type(entry.label) == "string" and entry.label ~= ""),
+            label .. " uses structured menu entries or separators"
+        )
+    end
+end
+
+local function check_english_menus(v, prefix, proj_key)
+    local live_node = find_item(v.main, "live:7")
+    check(live_node ~= nil, prefix .. " live row rendered")
+    local live_menu = live_node.props.actions.menu
+    check_structured_menu(live_menu, prefix .. " live")
+    check(find_menu_entry(live_menu, "live-focus").label == "Focus agent", prefix .. " live-focus label")
+    check(find_menu_entry(live_menu, "live-copy-cwd").label == "Copy folder", prefix .. " live-copy-cwd label")
+
+    local pin_node = find_item(v.main, "pin:s1")
+    check(pin_node ~= nil, prefix .. " session row rendered")
+    local pin_menu = pin_node.props.actions.menu
+    check_structured_menu(pin_menu, prefix .. " session")
+    check(find_menu_entry(pin_menu, "resume").label == "Resume", prefix .. " session resume label")
+    check(has_separator(pin_menu), prefix .. " session has separator")
+    local del = find_menu_entry(pin_menu, "delete-permanently…")
+    check(del ~= nil and del.label == "Delete permanently…" and del.danger == true, prefix .. " session delete label and danger flag")
+
+    local pr_node = find_item(v.main, proj_key .. ":pr")
+    check(pr_node ~= nil, prefix .. " pr row rendered")
+    local pr_menu = pr_node.props.actions.menu
+    check_structured_menu(pr_menu, prefix .. " pr")
+    check(find_menu_entry(pr_menu, "open-pr").label == "Open PR in browser", prefix .. " pr open label")
+    check(find_menu_entry(pr_menu, "copy-pr").label == "Copy PR URL", prefix .. " pr copy label")
+
+    local proj_node = find_item(v.main, proj_key)
+    check(proj_node ~= nil, prefix .. " project row rendered")
+    local proj_menu = proj_node.props.actions.menu
+    check_structured_menu(proj_menu, prefix .. " project")
+    check(find_menu_entry(proj_menu, "new-chat").label == "New chat", prefix .. " project new-chat label")
+    local rm = find_menu_entry(proj_menu, "remove-project…")
+    check(rm ~= nil and rm.label == "Remove project…" and rm.danger == true, prefix .. " project remove label and danger flag")
+end
+
+s.view = "mine"
+s.live = {{pane = 7, title = "Live agent", cwd = "/tmp/app", state = "idle", focused = true}}
+s.pinned = {{uid = "s1", agent = "codex", title = "Pinned chat", cwd = "/tmp/app", updated_ms = 1000, pinned = true}}
+s.projects = {{id = "p1", name = "Demo", folders = {"/tmp/app"}, count = 1, sessions = {}}}
+s.prs = {["/tmp/app"] = {current = {number = 42, title = "Fix PR", url = "https://github.com/o/r/pull/42", state = "OPEN"}, open = {}}}
+
+-- Trigger rebuild via locale transition to discover actual project row key, then expand it.
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+local proj_key = nil
+for _, k in s.order do
+    if s.rows[k] and s.rows[k].kind == "project" then proj_key = k; break end
+end
+check(proj_key ~= nil, "project row key discovered")
+s.expanded[proj_key] = true
+
+active_locale = "en"
+local view_en = modules.panel.view(s, cx)
+check_english_menus(view_en, "en", proj_key)
+
+active_locale = "zh-Hans"
+local view_zh = modules.panel.view(s, cx)
+local live_zh = find_item(view_zh.main, "live:7").props.actions.menu
+check_structured_menu(live_zh, "zh-Hans live")
+check(find_menu_entry(live_zh, "live-focus").label == "聚焦智能体", "zh-Hans live-focus label")
+check(find_menu_entry(live_zh, "live-copy-cwd").label == "复制文件夹路径", "zh-Hans live-copy-cwd label")
+
+local pin_zh = find_item(view_zh.main, "pin:s1").props.actions.menu
+check_structured_menu(pin_zh, "zh-Hans session")
+check(find_menu_entry(pin_zh, "resume").label == "恢复对话", "zh-Hans session resume label")
+check(has_separator(pin_zh), "zh-Hans session has separator")
+local del_zh = find_menu_entry(pin_zh, "delete-permanently…")
+check(del_zh ~= nil and del_zh.label == "永久删除…" and del_zh.danger == true, "zh-Hans session delete label and danger flag")
+
+local pr_zh = find_item(view_zh.main, proj_key .. ":pr").props.actions.menu
+check_structured_menu(pr_zh, "zh-Hans pr")
+check(find_menu_entry(pr_zh, "open-pr").label == "在浏览器打开 PR", "zh-Hans pr open label")
+check(find_menu_entry(pr_zh, "copy-pr").label == "复制 PR 链接", "zh-Hans pr copy label")
+
+local proj_zh = find_item(view_zh.main, proj_key).props.actions.menu
+check_structured_menu(proj_zh, "zh-Hans project")
+check(find_menu_entry(proj_zh, "new-chat").label == "新建对话", "zh-Hans project new-chat label")
+local rm_zh = find_menu_entry(proj_zh, "remove-project…")
+check(rm_zh ~= nil and rm_zh.label == "移除项目…" and rm_zh.danger == true, "zh-Hans project remove label and danger flag")
+
+-- Fallback without tern.i18n (transition from zh-Hans so view() rebuilds)
+tern.i18n = nil
+local view_fb = modules.panel.view(s, cx)
+check_english_menus(view_fb, "fallback", proj_key)
+tern.i18n = fake_i18n
+
+-- Right-click action dispatch still maps live-focus to the clicked row's pane
+modules.panel.event(s, {ev = "action", id = "main.rows.live:7", act = "live-focus"}, cx)
+check(opened_urls[#opened_urls] == "tern-projects://focus?pane=7", "live-focus right-click action opens focused pane")
 
 print("i18n runtime: " .. tostring(assertions) .. " assertions passed (no model or network)")
 '''

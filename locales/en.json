@@ -573,7 +573,10 @@
       "syncing": "Syncing…",
       "empty_title": "No remote hosts",
       "empty_body": "Add an SSH host to mirror its chat history and resume its chats over SSH.",
-      "add_desc": "From ~/.ssh/config, Tailscale, or any user@host, IP or host:port you type."
+      "add_desc": "From ~/.ssh/config, Tailscale, or any user@host, IP or host:port you type.",
+      "folder_on_host": "Remote folder on {host}",
+      "tailscale_online": "online",
+      "tailscale_offline": "offline"
     },
     "picker": {
       "local_group": "Local",
@@ -658,7 +661,10 @@
       "command_single_line": "Command must be one line without control characters.",
       "command_saved": "Saved {name}",
       "command_added": "Added {name}",
-      "command_removed": "Removed custom command"
+      "command_removed": "Removed custom command",
+      "custom_missing_banner": "That custom command is missing. Choose another or add it in Settings → Custom commands.",
+      "custom_not_set_title": "Custom command isn't set",
+      "custom_not_set_body": "Add it in Settings → Custom commands."
     },
     "archived": {
       "title": "Archived chats",
@@ -761,7 +767,10 @@
       "install_gh": "Install GitHub CLI (gh) to show pull requests on chats and projects.",
       "auth_gh": "Run gh auth login to show pull requests.",
       "gh_failed": "gh failed. Check the GitHub CLI.",
-      "desc_default": "Checked when projects load; pull requests appear on chats and projects."
+      "desc_default": "Checked when projects load; pull requests appear on chats and projects.",
+      "loading_gh": "Loading pull requests from GitHub…",
+      "showing_gh": "Showing PR state from gh",
+      "showing_gh_updated": "Showing PR state from gh · updated {ago}"
     },
     "updates": {
       "confirm_title": "Install latest official Projects plugin?",

@@ -573,7 +573,10 @@
       "syncing": "同步中…",
       "empty_title": "暂无远程主机",
       "empty_body": "添加 SSH 主机以镜像其对话历史并通过 SSH 恢复对话。",
-      "add_desc": "可从 ~/.ssh/config、Tailscale 选择，或直接输入 user@host、IP 或 host:port。"
+      "add_desc": "可从 ~/.ssh/config、Tailscale 选择，或直接输入 user@host、IP 或 host:port。",
+      "folder_on_host": "{host} 上的远程文件夹",
+      "tailscale_online": "在线",
+      "tailscale_offline": "离线"
     },
     "picker": {
       "local_group": "本地",
@@ -658,7 +661,10 @@
       "command_single_line": "命令必须为单行且不能包含控制字符。",
       "command_saved": "已保存 {name}",
       "command_added": "已添加 {name}",
-      "command_removed": "已移除自定义命令"
+      "command_removed": "已移除自定义命令",
+      "custom_missing_banner": "找不到该自定义命令。请选择其他工具，或在“设置 → 自定义命令”中添加。",
+      "custom_not_set_title": "未设置自定义命令",
+      "custom_not_set_body": "请在“设置 → 自定义命令”中添加。"
     },
     "archived": {
       "title": "已归档对话",
@@ -761,7 +767,10 @@
       "install_gh": "安装 GitHub CLI (gh) 后可在对话和项目上显示 Pull Request。",
       "auth_gh": "请运行 gh auth login 后显示 Pull Request。",
       "gh_failed": "gh 执行失败，请检查 GitHub CLI。",
-      "desc_default": "加载项目时自动检查；Pull Request 将显示在对话和项目上。"
+      "desc_default": "加载项目时自动检查；Pull Request 将显示在对话和项目上。",
+      "loading_gh": "正在从 GitHub 加载 Pull Request…",
+      "showing_gh": "正在通过 gh 显示 PR 状态",
+      "showing_gh_updated": "正在通过 gh 显示 PR 状态 · 更新于 {ago}"
     },
     "updates": {
       "confirm_title": "安装官方最新项目插件？",
