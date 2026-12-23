@@ -32,6 +32,9 @@ local pending_cols: {[number]: number} = {}
 local cols_tries: {[number]: number} = {}
 local applied_by_panel: {[number]: number} = {}
 local last_cols: number? = nil
+local remote_cols: {[number]: number} = {}
+local remote_pending: {[number]: boolean} = {}
+local follow_soon: (any) -> ()
 
 -- Window-side state lives in its own file: the panel block (host VM) writes
 -- tern.kv on every resize/save, and two VMs writing kv.json at the same
@@ -112,7 +115,42 @@ local function write_total(total: number)
 		save_state()
 	end
 end
-local function panel_cols(pane: number): number?
+local function current_host(cx: any): any?
+	local ok, host = pcall(function() return cx.hosts:current() end)
+	if ok and type(host) == "table" then return host end
+	return nil
+end
+
+-- A remote panel reports its width into that host's plugin data, which the
+-- local window VM cannot read. Ask the plugin's host half there for it.
+local function request_remote_cols(cx: any, host: any, pane: number)
+	if remote_pending[pane] then return end
+	local hosts = cx.hosts
+	if type(hosts) ~= "table" or type(hosts.send) ~= "function" then return end
+	local spec = if host.id ~= nil then host.id else host.name
+	if spec == nil then return end
+	remote_pending[pane] = true
+	local ok = pcall(function()
+		hosts:send(spec, { op = "sidebar-cols", pane = pane }, { timeout_ms = 2000 }):next(function(answer: any, err: any, fresh: any)
+			remote_pending[pane] = nil
+			if err or type(answer) ~= "table" then return end
+			local cols = answer.cols
+			if type(cols) ~= "number" or cols <= 0 then return end
+			cols = math.floor(cols + 0.5)
+			if remote_cols[pane] == cols then return end
+			remote_cols[pane] = cols
+			if fresh then follow_soon(fresh) end
+		end)
+	end)
+	if not ok then remote_pending[pane] = nil end
+end
+
+local function panel_cols(cx: any, pane: number, host: any?): number?
+	local h = host or current_host(cx)
+	if h and h.kind ~= nil and h.kind ~= "local" then
+		request_remote_cols(cx, h, pane)
+		return remote_cols[pane]
+	end
 	if tern.plugin and tern.plugin.data and tern.fs and tern.fs.read then
 		local ok, text = pcall(tern.fs.read, tern.plugin.data .. "/sidebar-cols-" .. tostring(pane), 32)
 		if ok and type(text) == "string" then
@@ -139,12 +177,11 @@ local function target_share(total: number): number
 	return math.clamp((cols :: number) / total, MIN_SHARE, MAX_SHARE)
 end
 
--- The window's tab list spans attached machines, but a plugin panel can only
--- live on the current (local) host. Remote tabs have no local pane entries and
--- must never be counted as a panel the user closed.
+-- The window's tab list spans attached machines; a panel lives on the current
+-- host, so tabs of other hosts must never be counted as a panel the user closed.
 local function current_host_sessions(cx: any): {[number]: boolean}?
-	local ok, host = pcall(function() return cx.hosts:current() end)
-	if ok and type(host) == "table" and type(host.sessions) == "table" and #host.sessions > 0 then
+	local host = current_host(cx)
+	if host and type(host.sessions) == "table" and #host.sessions > 0 then
 		local set: {[number]: boolean} = {}
 		for _, id in host.sessions do set[id] = true end
 		return set
@@ -163,8 +200,8 @@ end
 
 -- PaneInfo carries no columns; the block's resize callback is the only source.
 -- A background tab's panel keeps its last reported width until it is shown.
-local function pane_cols_of(_cx: any, pane: number): number?
-	return panel_cols(pane)
+local function pane_cols_of(cx: any, pane: number): number?
+	return panel_cols(cx, pane)
 end
 
 -- The panel's share of the window in cells. The window does not expose the
@@ -177,9 +214,30 @@ local function panel_total(cols: number?, share: number?): number?
 	return nil
 end
 
-local function local_host(cx: any): boolean
-	local ok, host = pcall(function() return cx.hosts:current() end)
-	return not ok or host == nil or host.kind == "local"
+local function host_is_local(cx: any): boolean
+	local host = current_host(cx)
+	return host == nil or host.kind == nil or host.kind == "local"
+end
+
+local function host_label(cx: any): string
+	local host = current_host(cx)
+	if host then
+		if type(host.name) == "string" and host.name ~= "" then return host.name end
+		if type(host.address) == "string" and host.address ~= "" then return host.address end
+	end
+	return "this host"
+end
+
+-- A panel block lives on the current host; remote hosts need tern-projects
+-- installed there too (host half).
+local function host_panel_supported(cx: any): boolean
+	if host_is_local(cx) then return true end
+	local ok, types = pcall(function() return cx.session:block_types() end)
+	if not ok or type(types) ~= "table" then return true end
+	for _, t in types do
+		if type(t) == "table" and t.kind == KIND then return true end
+	end
+	return false
 end
 
 local function first_leaf(tree: any, skip: number?): number?
@@ -270,9 +328,9 @@ local function collect(cx: any): ({[number]: number}, {number}, {any})
 		end
 	end
 	for _, p in infos do
-		if p.block == KIND and (sessions == nil or p.tab == nil or local_tab[p.tab]) then
+		if p.block == KIND then
 			table.insert(all, p.pane)
-			if type(p.tab) == "number" then by_tab[p.tab] = p.pane end
+			if type(p.tab) == "number" and (sessions == nil or local_tab[p.tab]) then by_tab[p.tab] = p.pane end
 		end
 	end
 	return by_tab, all, infos
@@ -304,6 +362,8 @@ local function drop_broken(cx: any)
 			for tab, p in known do if p == pane then known[tab] = nil end end
 			cols_by_panel[pane] = nil
 			applied_by_panel[pane] = nil
+			remote_cols[pane] = nil
+			remote_pending[pane] = nil
 		end
 		closing = false
 	end
@@ -383,6 +443,8 @@ local function close_all(cx: any, all: {number}, restore_focus: boolean?)
 		pcall(function() cx.layout:close(pane) end)
 		cols_by_panel[pane] = nil
 		applied_by_panel[pane] = nil
+		remote_cols[pane] = nil
+		remote_pending[pane] = nil
 	end
 	closing = false
 	known = {}
@@ -400,7 +462,7 @@ local follow: (any) -> ()
 
 -- Keep a panel in every tab while open; remove them all while hidden.
 follow = function(cx: any)
-	if not cx or not local_host(cx) then return end
+	if not cx or not host_panel_supported(cx) then return end
 	drop_broken(cx)
 	local tab = shown_tab(cx)
 	if tab == nil then return end
@@ -520,7 +582,7 @@ follow = function(cx: any)
 	last_shown_tab = tab
 end
 
-local function follow_soon(cx: any)
+follow_soon = function(cx: any)
 	if queued ~= nil then return end
 	queued = tern.timer(0, function(fresh: any)
 		queued = nil
@@ -531,8 +593,13 @@ end
 -- Show the sidebar (creating panels in every tab when absent), optionally
 -- switching the shown panel's mode, and focus it. Used by window commands.
 local function show(cx: any, mode: string?, cwd: string?): number?
-	if not local_host(cx) then
-		cx:toast("error", "Local host required", "Switch to the local host.")
+	if not host_panel_supported(cx) then
+		if host_is_local(cx) then
+			cx:toast("error", "Projects sidebar unavailable", "This tab cannot show a sidebar.")
+		else
+			local name = host_label(cx)
+			cx:toast("error", "Projects isn't available on " .. name, "Run `tern plugin install github.com/thegeneralist01/tern-projects` in a pane on " .. name .. ", then try again.")
+		end
 		return nil
 	end
 	drop_broken(cx)
