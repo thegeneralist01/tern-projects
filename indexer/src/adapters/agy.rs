@@ -6,7 +6,7 @@ use crate::text::{cap_body, iso_ms, one_line, percent_decode};
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 #[derive(Default)]
@@ -31,31 +31,9 @@ impl Adapter for AgyAdapter {
         let db = open_readonly(&path)?;
         db.execute_batch("PRAGMA busy_timeout=2000; BEGIN;")?;
 
-        // The FTS conversation_id column is unindexed. Scan it once, then read
-        // text by rowid only for changed chats, all from the same snapshot.
-        let mut archived = HashSet::new();
-        if db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations_fts')",
-            [],
-            |row| row.get::<_, bool>(0),
-        )? {
-            let mut stmt = db.prepare(
-                "SELECT conversation_id, rowid, chunk_index, archived
-                 FROM conversations_fts ORDER BY chunk_index",
-            )?;
-            let mut rows = stmt.query([])?;
-            while let Some(row) = rows.next()? {
-                let id: String = row.get(0)?;
-                // Chunk -1 contains conversation metadata only.
-                if row.get::<_, bool>(3)? {
-                    archived.insert(id);
-                } else if row.get::<_, i64>(2)? >= 0 {
-                    self.chunks.entry(id).or_default().push(row.get(1)?);
-                }
-            }
-        }
-
-        let mut candidates = Vec::new();
+        // Filter to top-level CLI conversations first so the FTS scan only hashes
+        // chunks belonging to live candidates, all from the same snapshot.
+        let mut versions: HashMap<String, Sha256> = HashMap::new();
         {
             let mut stmt = db.prepare(
                 "SELECT conversation_id, last_modified_time, step_count, title, preview, workspace_uris
@@ -65,7 +43,7 @@ impl Adapter for AgyAdapter {
             let mut rows = stmt.query([])?;
             while let Some(row) = rows.next()? {
                 let id: String = row.get(0)?;
-                if archived.contains(&id) || !valid_id(&id) {
+                if !valid_id(&id) {
                     continue;
                 }
                 // The shared summary cache can also contain desktop-only chats.
@@ -76,24 +54,65 @@ impl Adapter for AgyAdapter {
                 {
                     continue;
                 }
-                // Search chunks may arrive after the summary has already been indexed.
                 let mut version = Sha256::new();
                 for column in [1, 3, 4, 5] {
-                    version.update(row.get_ref(column)?.as_bytes()?);
-                    version.update([0]);
+                    hash_bytes(&mut version, row.get_ref(column)?.as_bytes_or_null()?);
                 }
                 version.update(row.get::<_, i64>(2)?.to_le_bytes());
-                if let Some(chunks) = self.chunks.get(&id) {
-                    for rowid in chunks {
-                        version.update(rowid.to_le_bytes());
-                    }
-                }
-                candidates.push(Candidate {
-                    source: format!("agy:{id}"),
-                    version: format!("{:x}", version.finalize()),
-                });
+                versions.insert(id, version);
             }
         }
+
+        // The FTS conversation_id column is unindexed. Scan it once to record
+        // rowids for parsing and hash consumed chunk payloads, since existing
+        // chunks can be rewritten in place without changing rowid or summaries.
+        if !versions.is_empty()
+            && db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations_fts')",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            let mut stmt = db.prepare(
+                "SELECT conversation_id, rowid, chunk_index, archived,
+                        user_body, agent_body, user_step_byte_offsets, agent_step_byte_offsets
+                 FROM conversations_fts ORDER BY chunk_index, rowid",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let id = row.get_ref(0)?.as_str_or_null()?.unwrap_or("");
+                // Chunk -1 contains conversation metadata only.
+                if row.get::<_, Option<bool>>(3)?.unwrap_or(false) {
+                    if versions.remove(id).is_some() {
+                        self.chunks.remove(id);
+                    }
+                    continue;
+                }
+                let chunk_index: i64 = row.get(2)?;
+                if chunk_index < 0 {
+                    continue;
+                }
+                let Some(version) = versions.get_mut(id) else {
+                    continue;
+                };
+                self.chunks
+                    .entry(id.to_owned())
+                    .or_default()
+                    .push(row.get(1)?);
+                version.update(chunk_index.to_le_bytes());
+                for column in 4..8 {
+                    hash_bytes(version, row.get_ref(column)?.as_bytes_or_null()?);
+                }
+            }
+        }
+
+        let candidates = versions
+            .into_iter()
+            .map(|(id, version)| Candidate {
+                source: format!("agy:{id}"),
+                version: format!("{:x}", version.finalize()),
+            })
+            .collect();
         self.db = Some(db);
         Ok(candidates)
     }
@@ -176,6 +195,17 @@ impl Adapter for AgyAdapter {
                 vec!["agy".into(), "--conversation".into(), id.into()],
             ),
         }))
+    }
+}
+
+fn hash_bytes(hasher: &mut Sha256, bytes: Option<&[u8]>) {
+    match bytes {
+        Some(bytes) => {
+            hasher.update([1]);
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(bytes);
+        }
+        None => hasher.update([0]),
     }
 }
 

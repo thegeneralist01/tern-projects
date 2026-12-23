@@ -585,7 +585,9 @@ fn identifies(id: &str, help: &str) -> bool {
         "pi" => header.contains("pi - ai coding assistant") && header.contains("pi [options]"),
         "opencode" => header.contains("opencode [project]") && header.contains("start opencode"),
         "agy" => {
-            header.lines().any(|line| line.trim() == "usage of agy:")
+            header
+                .lines()
+                .any(|line| matches!(line.trim(), "usage of agy:" | "usage of agy.exe:"))
                 && help.lines().any(|line| line.split_whitespace().next() == Some("--conversation"))
         }
         "cursor" => {
@@ -930,6 +932,7 @@ mod tests {
     #[test]
     fn distinguishes_harness_identity_from_incidental_brand_names() {
         assert!(identifies("agy", "Usage of agy:\n  --conversation  Resume by ID"));
+        assert!(identifies("agy", "Usage of agy.exe:\n  --conversation  Resume by ID"));
         assert!(!identifies("agy", "Usage of agy:\n  --other  Import --conversation"));
         assert!(!identifies("agy", "Usage of another:\n  --conversation  Resume by ID"));
         assert!(identifies("cursor", "Cursor Agent\nUsage: agent [options]"));
