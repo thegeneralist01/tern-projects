@@ -1,7 +1,7 @@
 {
   "manifest": {
     "name": "项目",
-    "description": "多文件夹项目管理、置顶对话与跨 Codex、Claude Code、OMP、Pi、OpenCode 和 Cursor 的历史搜索。",
+    "description": "多文件夹项目管理、置顶对话与跨 Codex、Claude Code、OMP、Pi、OpenCode、Cursor 和 Antigravity CLI 的历史搜索。",
     "blocks": {
       "panel": {
         "title": "项目"

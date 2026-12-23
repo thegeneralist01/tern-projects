@@ -232,3 +232,29 @@ fn hybrid_project_matches_local_and_remote_folders_and_launches_remotely() {
     let retained: i64 = library.query_row("SELECT count(*) FROM project_chats WHERE project_id=?1", [id.parse::<i64>().unwrap()], |r| r.get(0)).unwrap();
     assert_eq!(retained, 3);
 }
+
+#[test]
+fn agy_launches_with_each_extra_folder_and_can_be_the_default() {
+    let e = Env::new();
+    e.executable("agy", r#"
+        [ "$1" = --help ] || exit 1
+        echo 'Usage of agy:
+  --conversation  Resume by ID
+  --add-dir       Add a directory (repeatable)'
+    "#);
+    let primary = e.home.canonicalize().unwrap();
+    let extra = primary.join("other folder");
+    let third = primary.join("third");
+    std::fs::create_dir_all(&extra).unwrap();
+    std::fs::create_dir_all(&third).unwrap();
+    let saved = e.request(json!({"op":"settings-update","default_harness":"agy"}));
+    assert_eq!(saved["settings"]["default_harness"], "agy");
+    let project = e.request(json!({"op":"project-save","name":"Example","icon":"folder",
+                                   "folders":[primary, extra, third]}));
+    let plan = e.request(json!({"op":"launch-plan","harness":"agy","project_id":project["project"]["id"]}));
+    assert_eq!(plan["cwd"], json!(primary));
+    assert_eq!(plan["argv"], json!([e.bin.join("agy"), "--add-dir", extra, "--add-dir", third]));
+    assert_eq!(plan["warnings"], json!([]));
+    let remote = e.request(json!({"op":"remote-launch","harness":"agy","host":"build","path":"/srv/app"}));
+    assert!(remote["command"].as_str().unwrap().contains("cd /srv/app && agy"));
+}

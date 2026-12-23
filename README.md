@@ -7,7 +7,7 @@ A native, keyboard-first command center for your AI coding life inside <a href="
   <a href="https://github.com/thegeneralist01/tern-projects"><img alt="GitHub stars" src="https://img.shields.io/github/stars/thegeneralist01/tern-projects?style=for-the-badge&logo=github&color=7c9cff"></a>
   <a href="https://github.com/thegeneralist01/tern-projects/blob/main/LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2dd4bf?style=for-the-badge"></a>
   <a href="https://stencil.so/tern"><img alt="Made for Tern" src="https://img.shields.io/badge/made%20for-Tern-8ab4ff?style=for-the-badge"></a>
-  <img alt="6 harnesses" src="https://img.shields.io/badge/harnesses-6-fbbf24?style=for-the-badge">
+  <img alt="7 harnesses" src="https://img.shields.io/badge/harnesses-7-fbbf24?style=for-the-badge">
 </p>
 
 <p align="center">
@@ -92,7 +92,7 @@ Standalone agent apps such as **T3 Code** give one agent a polished home in one 
 | | **tern-projects** | Standalone agent apps (e.g. T3 Code) |
 |---|---|---|
 | **Where it lives** | Native sidebar inside **Tern** — beside your shells, splits, and files, following every tab | A separate app/window away from your terminal workflow |
-| **Harnesses** | **OMP · Claude Code · Codex · Pi · OpenCode · Cursor** — one unified index | Typically one or two vendors' agents |
+| **Harnesses** | **OMP · Claude Code · Codex · Pi · OpenCode · Cursor · Antigravity CLI** — one unified index | Typically one or two vendors' agents |
 | **Projects** | Curated multi-folder projects, **hybrid local + remote folders**, icons, primary folder, retained memberships | Project lists scoped to local folders |
 | **Remote** | `~/.ssh/config` (with `Include` globs), **Tailscale peers**, Tern saved hosts, or any `user@host` / IP / `host:port`; mirror + resume over `ssh -t` | Varies; often local-only or cloud-hosted |
 | **Live awareness** | **Open chats** across sessions and tabs, colorful per chat, Working / Needs you / Done / Failed, one-click focus, fuzzy switcher and cycling | Thread list, usually limited to one window/workspace |
@@ -181,6 +181,9 @@ These are examples, not new defaults. User bindings replace an occupied chord, s
 | **Pi** | `pi` | `pi --session <path>` | Single root | Exact file unlinking |
 | **OpenCode** | `opencode <primary>` | `opencode --session <id>` | Single root | `opencode session delete <id>` |
 | **Cursor** | `cursor-agent` / native CLI | Resumes in directory | Directory | Clean database record pruning |
+| **Antigravity CLI** | `agy [--add-dir <extra>...]` | `agy --conversation <id>` | Repeated `--add-dir` when supported | Read-only |
+
+Antigravity CLI history comes from `~/.gemini/antigravity-cli/conversation_summaries.db`. Projects indexes top-level conversations with a local CLI session file and searches the user and assistant text available in the local search index. Conversations without indexed text use their title and preview. The IDE store is separate.
 
 OMP keeps one history entry per distinct prompt and associates it with the most recent session that used it. Deleting a chat removes entries currently attributed to that session; entries attributed to another session or with no recorded session are retained.
 

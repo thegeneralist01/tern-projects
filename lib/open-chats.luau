@@ -5,7 +5,7 @@ local fmt = require("./fmt")
 local i18n = require("./i18n")
 local M = {}
 
-local HARNESSES = { "omp", "claude", "codex", "pi", "opencode", "cursor-agent", "agent" }
+local HARNESSES = { "omp", "claude", "codex", "pi", "opencode", "cursor-agent", "agent", "agy" }
 
 local function tab_map(cx: any): {[number]: any}
 	local map: {[number]: any} = {}

@@ -1,6 +1,7 @@
 use std::path::Path;
 use crate::model::{Candidate, Parsed};
 
+pub mod agy;
 pub mod claude;
 pub mod codex;
 pub mod omp;

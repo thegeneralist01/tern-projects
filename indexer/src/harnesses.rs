@@ -20,13 +20,14 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PROBE_BYTES: u64 = 512 * 1024;
 const HARNESS_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const OMP_OVERLAY: &[u8] = b"autoResume: false\n";
-const HARNESSES: [(&str, &str); 6] = [
+const HARNESSES: [(&str, &str); 7] = [
     ("omp", "OMP"),
     ("claude", "Claude Code"),
     ("codex", "Codex"),
     ("pi", "Pi"),
     ("opencode", "OpenCode"),
     ("cursor", "Cursor Agent"),
+    ("agy", "Antigravity CLI"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,7 +117,7 @@ impl Executable {
     }
 
     fn multi_root(&self) -> bool {
-        matches!(self.id.as_str(), "omp" | "claude" | "codex" | "cursor")
+        matches!(self.id.as_str(), "omp" | "claude" | "codex" | "cursor" | "agy")
             && self.supports_flag("--add-dir")
     }
 }
@@ -131,6 +132,7 @@ pub fn discover(home: &Path, id: &str) -> Result<Option<Executable>> {
         "pi" => &["pi"],
         "opencode" => &["opencode"],
         "cursor" => &["cursor-agent", "agent"],
+        "agy" => &["agy"],
         _ => bail!("Unknown harness: {id}"),
     };
     let mut failures = Vec::new();
@@ -342,7 +344,7 @@ pub fn launch(db_path: &Path, home: &Path, harness: &str, folders: &[String]) ->
             argv.extend(["--cd".to_owned(), cwd.clone()]);
         }
         "opencode" => argv.push(cwd.clone()),
-        "claude" | "pi" | "cursor" => {}
+        "claude" | "pi" | "cursor" | "agy" => {}
         _ => bail!("Unknown harness: {harness}"),
     }
     if executable.multi_root() {
@@ -468,6 +470,7 @@ pub fn remote_launch(home: &Path, harness: &str, host: &str, path: &str) -> Resu
         "pi" => "pi",
         "opencode" => "opencode",
         "cursor" => "cursor-agent",
+        "agy" => "agy",
         _ => bail!("Unknown harness: {harness}"),
     };
     crate::remote::validate_host(host)?;
@@ -581,6 +584,10 @@ fn identifies(id: &str, help: &str) -> bool {
         "codex" => header.contains("codex cli") && header.contains("usage: codex"),
         "pi" => header.contains("pi - ai coding assistant") && header.contains("pi [options]"),
         "opencode" => header.contains("opencode [project]") && header.contains("start opencode"),
+        "agy" => {
+            header.lines().any(|line| line.trim() == "usage of agy:")
+                && help.lines().any(|line| line.split_whitespace().next() == Some("--conversation"))
+        }
         "cursor" => {
             !header.contains("grok")
                 && (header.contains("cursor agent") || header.contains("cursor cli"))
@@ -922,6 +929,9 @@ mod tests {
 
     #[test]
     fn distinguishes_harness_identity_from_incidental_brand_names() {
+        assert!(identifies("agy", "Usage of agy:\n  --conversation  Resume by ID"));
+        assert!(!identifies("agy", "Usage of agy:\n  --other  Import --conversation"));
+        assert!(!identifies("agy", "Usage of another:\n  --conversation  Resume by ID"));
         assert!(identifies("cursor", "Cursor Agent\nUsage: agent [options]"));
         assert!(!identifies(
             "cursor",

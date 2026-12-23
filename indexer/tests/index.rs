@@ -473,3 +473,79 @@ fn test_projects_command() {
     // First recent should have agent field.
     assert!(recent[0].get("agent").is_some(), "recent missing agent field");
 }
+
+#[test]
+fn agy_indexes_top_level_chats_and_picks_up_late_search_chunks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let db = home.join("index.sqlite");
+    let store = home.join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(&store).unwrap();
+    let conn = rusqlite::Connection::open(store.join("conversation_summaries.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE conversation_summaries(
+             conversation_id TEXT PRIMARY KEY, parent_conversation_id TEXT,
+             title TEXT, preview TEXT, last_modified_time DATETIME, step_count INTEGER,
+             workspace_uris TEXT
+         );",
+    ).unwrap();
+    let id = "69424b46-7ca2-450c-82fb-deb3a86593be";
+    let conversations = store.join("conversations");
+    std::fs::create_dir_all(&conversations).unwrap();
+    std::fs::write(conversations.join(format!("{id}.db")), []).unwrap();
+    let child = "ef6fd591-b7b4-4686-9c6e-a2b1be21ec69";
+    std::fs::write(conversations.join(format!("{child}.db")), []).unwrap();
+    let desktop = "a0584e78-843d-4a39-a755-96588ea1ecb3";
+    let uri = if cfg!(windows) { "file:///C:/My%20Project" } else { "file:///My%20Project" };
+    let expected = if cfg!(windows) { r"C:\My Project" } else { "/My Project" };
+    for (chat, parent) in [
+        (id, ""),
+        (child, id),
+        (desktop, ""),
+        ("--unsafe", ""),
+    ] {
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES
+             (?1, ?2, '', 'Orbital preview', '2024-01-01 00:00:00.123456+00:00', 15, ?3)",
+            rusqlite::params![chat, parent, serde_json::json!([uri]).to_string()],
+        ).unwrap();
+    }
+    assert_eq!(run_cmd(&db, home, &["index"])["errors"], serde_json::json!([]));
+    let result = run_cmd(&db, home, &["query"]);
+    assert_eq!(result["sessions"].as_array().unwrap().len(), 1);
+    let chat = &result["sessions"][0];
+    assert_eq!(chat["uid"], format!("agy:{id}"));
+    assert_eq!(chat["title"], "Orbital preview");
+    assert_eq!(Path::new(chat["cwd"].as_str().unwrap()), Path::new(expected));
+    assert_eq!(chat["updated_ms"], 1704067200123i64);
+    assert_eq!(chat["resume"]["command"], format!("agy --conversation {id}"));
+
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE conversations_fts USING fts5(
+            conversation_id UNINDEXED, chunk_index UNINDEXED, archived UNINDEXED,
+            user_step_byte_offsets UNINDEXED, agent_step_byte_offsets UNINDEXED,
+            user_body, agent_body
+         );",
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO conversations_fts VALUES
+         (?1, 1, 0, NULL, NULL, '', 'Telemetry'),
+         (?1, 0, 0, CAST('[[0,0]]' AS BLOB), CAST('[[1,0],[2,4]]' AS BLOB), 'Satellite', 'One Two')",
+        [id],
+    ).unwrap();
+    assert_eq!(run_cmd(&db, home, &["index"])["changed"], 1);
+    for term in ["Satellite", "Telemetry"] {
+        let result = run_cmd(&db, home, &["query", "--q", term]);
+        let hit = &result["sessions"][0];
+        assert_eq!(hit["messages"], 4);
+        assert_eq!(hit["last_assistant"], "Telemetry");
+        assert!(hit["snippet"].as_str().unwrap().contains(&format!("\u{1}{term}\u{2}")));
+    }
+    assert_eq!(run_cmd(&db, home, &["index"])["changed"], 0);
+    std::fs::rename(conversations.join(format!("{id}.db")), conversations.join(format!("{id}.pb"))).unwrap();
+    run_cmd(&db, home, &["index"]);
+    assert_eq!(run_cmd(&db, home, &["query"])["sessions"][0]["id"], id);
+    conn.execute("UPDATE conversations_fts SET archived=1 WHERE conversation_id=?1", [id]).unwrap();
+    run_cmd(&db, home, &["index"]);
+    assert_eq!(run_cmd(&db, home, &["query"])["sessions"], serde_json::json!([]));
+}

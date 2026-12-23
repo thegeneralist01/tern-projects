@@ -146,6 +146,7 @@ fn run_index(db_path: &Path, home: &Path) {
         Box::new(adapters::pi::PiAdapter),
         Box::new(adapters::opencode::OpenCodeAdapter),
         Box::new(adapters::cursor::CursorAdapter),
+        Box::new(adapters::agy::AgyAdapter::default()),
     ];
 
     let mut homes = vec![(String::new(), home.to_owned(), None)];

@@ -2,7 +2,7 @@ use std::path::Path;
 use anyhow::Context;
 use rusqlite::{params, OpenFlags};
 use crate::model::{Candidate, Parsed, Resume};
-use crate::text::{one_line, cap_body};
+use crate::text::{one_line, cap_body, percent_decode};
 use super::Adapter;
 
 pub struct CursorAdapter;
@@ -208,31 +208,4 @@ fn cursor_db(home: &Path) -> std::path::PathBuf {
     return home.join("Library/Application Support/Cursor/User/globalStorage/state.vscdb");
     #[cfg(not(target_os = "macos"))]
     return home.join(".config/Cursor/User/globalStorage/state.vscdb");
-}
-
-fn percent_decode(s: &str) -> String {
-    let mut out = Vec::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h1), Some(h2)) = (from_hex(bytes[i + 1]), from_hex(bytes[i + 2])) {
-                out.push((h1 << 4) | h2);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn from_hex(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
