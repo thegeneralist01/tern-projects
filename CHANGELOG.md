@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## [0.2.26] — 2026-12-23
+
+### Fixed
+- **Sidebar width stays stable when switching tabs**: the window now remembers its derived column total in `sidebar-window.json`, so visiting a background tab after resizing the sidebar no longer re-derives the total from that tab's stale width and resizes the window. Terminal width stays put on the first visit to each tab.
+
 ## [0.2.25] — 2026-12-23
 
 ### Fixed
