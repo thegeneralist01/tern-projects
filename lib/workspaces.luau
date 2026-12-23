@@ -2,6 +2,7 @@
 -- Host-only management facade and tab view. All OVNFS/Git argv live in the Rust adapter.
 local cli = require("./cli")
 local fmt = require("./fmt")
+local i18n = require("./i18n")
 local tf = require("./textfield")
 local input = require("./input")
 local c = require("./ui")
@@ -72,7 +73,7 @@ end
 local function blocked(w: any, checkout: any, removing: boolean): string?
 	for _, agent in grouped_agents(w)[checkout.name] or {} do
 		if (removing and agent.live) or agent.state == "working" or agent.state == "waiting_input" then
-			return if removing then "An agent is still live here. Close its tab before removing this workspace." else "An agent is working or waiting for you here. Finish or stop it before applying."
+			return if removing then i18n.t("workspaces.blocked_remove", "An agent is still live here. Close its tab before removing this workspace.") else i18n.t("workspaces.blocked_apply", "An agent is working or waiting for you here. Finish or stop it before applying.")
 		end
 	end
 	return nil
@@ -80,7 +81,7 @@ end
 local function payload(checkout: any, verb: string): any return {action = verb, name = checkout.name, identity = checkout.identity} end
 local function note_paths(title: string, paths: {any}): {any}
 	local kids: {any} = {c.label(title, tostring(#paths))}
-	if #paths == 0 then table.insert(kids, c.note("None")) end
+	if #paths == 0 then table.insert(kids, c.note(i18n.t("common.none", "None"))) end
 	for i, item in paths do
 		local text = if type(item) == "string" then item else tostring(item.path) .. (if item.reason then " · " .. item.reason else "")
 		table.insert(kids, ui.node("text", {key = title .. ":" .. tostring(i), text = text, lines = 2, role = "tern-projects.workspace-path"}))
@@ -91,23 +92,23 @@ local function append(out: {any}, nodes: {any}) for _, node in nodes do table.in
 local function result_body(data: any): {any}
 	local merged, conflicts, untouched = {}, {}, {}
 	for _, item in data.applied or {} do table.insert(merged, item.path) end
-	for _, path in data.merged or {} do table.insert(merged, path .. " · three-way merge") end
+	for _, path in data.merged or {} do table.insert(merged, i18n.t("workspaces.three_way_merge", "{path} · three-way merge", { path = path })) end
 	for _, item in data.conflicts or {} do table.insert(if item.markers then conflicts else untouched, item) end
-	local body = {c.note("Target: " .. tostring(data.source or "")), c.note("Source-only edits are retained. Conflicts with markers need resolving in the target folder.")}
-	append(body, note_paths("Applied + merged", merged))
-	append(body, note_paths("Conflict markers", conflicts))
-	append(body, note_paths("Left untouched", untouched))
+	local body = {c.note(i18n.t("workspaces.target", "Target: {source}", { source = tostring(data.source or "") })), c.note(i18n.t("workspaces.result_note", "Source-only edits are retained. Conflicts with markers need resolving in the target folder."))}
+	append(body, note_paths(i18n.t("workspaces.applied_merged", "Applied + merged"), merged))
+	append(body, note_paths(i18n.t("workspaces.conflict_markers", "Conflict markers"), conflicts))
+	append(body, note_paths(i18n.t("workspaces.left_untouched", "Left untouched"), untouched))
 	return body
 end
 local function info_body(info: any): {any}
 	local body = {}
-	append(body, note_paths("Source changes", info.changes or {}))
+	append(body, note_paths(i18n.t("workspaces.source_changes", "Source changes"), info.changes or {}))
 	if info.commits and type(info.commits) == "table" then
-		append(body, note_paths(tostring(info.commits.count) .. " commits not brought back", info.commits.titles or {}))
-		if info.commits.count > 25 then table.insert(body, c.note("Showing the newest 25 commit titles.")) end
+		append(body, note_paths(i18n.plural("workspaces.commits_not_back", info.commits.count, "{count} commit not brought back", "{count} commits not brought back"), info.commits.titles or {}))
+		if info.commits.count > 25 then table.insert(body, c.note(i18n.t("workspaces.newest_25_commits", "Showing the newest 25 commit titles."))) end
 		if info.commits.count > 0 and type(info.commits.head) ~= "string" then
 			local refs = info.commits.refs or {}
-			table.insert(body, c.note("These commits are on retained branches or refs" .. (if #refs > 0 then ": " .. table.concat(refs, ", ") else "") .. ", not the checked-out branch, which has no commits yet. Switch this workspace to a branch containing these commits (or create a branch at a retained ref), then use Save branch. Save branch, then remove cannot save an unborn HEAD.", "warning"))
+			table.insert(body, c.note(i18n.t("workspaces.unborn_head_warning", "These commits are on retained branches or refs{refs}, not the checked-out branch, which has no commits yet. Switch this workspace to a branch containing these commits (or create a branch at a retained ref), then use Save branch. Save branch, then remove cannot save an unborn HEAD.", { refs = if #refs > 0 then ": " .. table.concat(refs, ", ") else "" }), "warning"))
 		end
 	end
 	if type(info.error) == "string" then table.insert(body, c.banner("git-error", "error", "warn", info.error)) end
@@ -122,14 +123,14 @@ end
 local function close(w: any)
 	local cancel = w.authorization
 	w.dialog = nil; w.nonce = nil; w.authorization = nil; w.flow += 1
-	if cancel then cancel(nil, "Workspace authorization cancelled; retry from Workspaces.") end
+	if cancel then cancel(nil, i18n.t("workspaces.auth_cancelled", "Workspace authorization cancelled; retry from Workspaces.")) end
 end
 local function failure(s: any, err: string)
 	local w = s.workspaces
 	if w.dialog and w.dialog.kind == "menu" then close(w) end
 	w.error = fmt.error(err)
 	if w.dialog then w.dialog.error = w.error end
-	s.cx:toast("error", "Workspace operation blocked", w.error)
+	s.cx:toast("error", i18n.t("workspaces.op_blocked", "Workspace operation blocked"), w.error)
 	s.cx:render()
 end
 function M.init(s: any, live: (any) -> boolean, launch: (any, string, boolean?) -> (), add_project: (any, string) -> (), on_missing: (any) -> ())
@@ -285,7 +286,7 @@ function M.library_changed(s: any)
 end
 local function authorize(s: any, req: any, checkout: any, done: (string?) -> ())
 	local w = s.workspaces
-	if not alive(s) then done("Projects panel closed before workspace authorization"); return end
+	if not alive(s) then done(i18n.t("workspaces.panel_closed_before_auth", "Projects panel closed before workspace authorization")); return end
 	local flow = w.flow
 	local function snapshot(cb: (any, string?) -> ())
 		w.snapshot_seq = (w.snapshot_seq or 0) + 1
@@ -297,7 +298,7 @@ local function authorize(s: any, req: any, checkout: any, done: (string?) -> ())
 		end
 		agent_request(s)
 		tern.timer(2000, function()
-			if w.nonce == nonce and w.authorization then w.authorization(nil, "Cannot read live Tern agents. Focus this local Projects panel and retry.") end
+			if w.nonce == nonce and w.authorization then w.authorization(nil, i18n.t("workspaces.cannot_read_agents", "Cannot read live Tern agents. Focus this local Projects panel and retry.")) end
 		end)
 	end
 	local function bind(agents: any): any
@@ -313,7 +314,7 @@ local function authorize(s: any, req: any, checkout: any, done: (string?) -> ())
 		-- Resolve paths and re-list OVNFS before the final native snapshot, not after it.
 		cli.request({op = "workspaces", request = auth}, function(prepared: any, auth_error: string?)
 			if auth_error then done(auth_error); return end
-			if not alive(s) or not w.active or w.flow ~= flow then done("Projects panel left or cancelled before workspace authorization"); return end
+			if not alive(s) or not w.active or w.flow ~= flow then done(i18n.t("workspaces.panel_left_before_auth", "Projects panel left or cancelled before workspace authorization")); return end
 			snapshot(function(fresh, snapshot_error)
 				if snapshot_error then done(snapshot_error); return end
 				local locations = prepared.agent_locations
@@ -321,11 +322,11 @@ local function authorize(s: any, req: any, checkout: any, done: (string?) -> ())
 					local location = locations[agent.cwd or ""]
 					local inside = agent_inside(agent, location, prepared)
 					if inside and ((auth.removing and agent.live) or agent.state == "working" or agent.state == "waiting_input") then
-						done(if auth.removing then "An agent is still live here. Close its tab before removing this workspace." else "An agent is working or waiting for you here. Finish or stop it before applying."); return
+						done(if auth.removing then i18n.t("workspaces.blocked_remove", "An agent is still live here. Close its tab before removing this workspace.") else i18n.t("workspaces.blocked_apply", "An agent is working or waiting for you here. Finish or stop it before applying.")); return
 					end
 					-- A new cwd could be a symlink into this checkout. Never resolve it
 					-- slowly after this final snapshot or assume it is unrelated.
-					if type(agent.cwd) == "string" and locations[agent.cwd] == nil then done("Agent locations changed during authorization; review and retry."); return end
+					if type(agent.cwd) == "string" and locations[agent.cwd] == nil then done(i18n.t("workspaces.agent_locations_changed", "Agent locations changed during authorization; review and retry.")); return end
 				end
 				req.agents = bind(fresh)
 				done(nil) -- Synchronously sends the mutation in the already reserved slot.
@@ -335,7 +336,7 @@ local function authorize(s: any, req: any, checkout: any, done: (string?) -> ())
 end
 local function operate(s: any, req: any, checkout: any?, cb: (any) -> ())
 	local w = s.workspaces
-	if w.busy or w.external_busy then failure(s, "A workspace operation is still running. Refresh before trying again."); return end
+	if w.busy or w.external_busy then failure(s, i18n.t("workspaces.op_still_running", "A workspace operation is still running. Refresh before trying again.")); return end
 	w.busy = true; w.error = nil
 	local enqueue: (any) -> ()
 	enqueue = function(stage: any)
@@ -355,37 +356,60 @@ local function operate(s: any, req: any, checkout: any?, cb: (any) -> ())
 	end
 	enqueue(req)
 end
-local function buttons(): {any} return {{id = "cancel", label = "Cancel"}} end
+local function buttons(): {any} return {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}} end
+local function menu_choices(checkout: any): {any}
+	local choices = {}
+	for _, item in {{"open", i18n.t("workspaces.menu_new_chat", "New chat"), "play"}, {"changes", i18n.t("workspaces.menu_changes", "Show source changes / commits"), "search"}, {"fork", i18n.t("workspaces.menu_fork", "Fork workspace"), "branch"}, {"preview", i18n.t("workspaces.menu_preview", "Preview apply to source"), "arrow-up"}, {"branch", i18n.t("workspaces.menu_branch", "Save commits as branch"), "branch"}, {"remove", i18n.t("workspaces.menu_remove", "Remove workspace"), "trash"}} do
+		if item[1] ~= "branch" or checkout.git then table.insert(choices, {id = item[1], label = item[2], icon = item[3]}) end
+	end
+	return choices
+end
+local function form_spec(kind: string, checkout: any?, source: string?, project_folder: string?): (string, {any}, {any})
+	local titles = {new = i18n.t("workspaces.form_new_title", "New workspace"), fork = i18n.t("workspaces.form_fork_title", "Fork workspace"), branch = i18n.t("workspaces.form_branch_title", "Save commits as a new branch"), ["save-remove"] = i18n.t("workspaces.form_save_remove_title", "Save commits as branch, then remove")}
+	local body: {any} = {}
+	if project_folder then table.insert(body, c.note(i18n.t("workspaces.project_folder", "Project folder: {folder}", { folder = project_folder }))) end
+	table.insert(body, c.note(if source then i18n.t("workspaces.form_source_target", "Capture / apply target: {source}", { source = source }) else i18n.t("workspaces.form_workspace", "Workspace: {name}", { name = checkout.name })))
+	if kind == "branch" or kind == "save-remove" then table.insert(body, c.note(i18n.t("workspaces.branch_note", "Commits only; working-tree source changes are not applied. Choose a branch that does not exist in the source repository.")))
+	else table.insert(body, c.note(i18n.t("workspaces.name_note", "1–64 lowercase letters, numbers, dots, underscores or hyphens; begin with a letter or number. Names are unique across OVNFS."))) end
+	local btns = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "submit", label = if kind == "save-remove" then i18n.t("workspaces.save_branch_remove_btn", "Save branch & remove") else i18n.t("workspaces.create_btn", "Create"), variant = if kind == "save-remove" then "danger" else "primary"}}
+	return titles[kind], body, btns
+end
+local function apply_spec(checkout: any, data: any): (string, {any}, {any})
+	local body = result_body(data)
+	table.insert(body, c.note(i18n.t("workspaces.preview_note", "This preview does not write files. Applying writes clean changes and conflict markers into the target folder.")))
+	if data.details.commits and type(data.details.commits) == "table" and data.details.commits.count > 0 then table.insert(body, c.note(i18n.plural("workspaces.preview_commits_warning", data.details.commits.count, "{count} commit is not carried by Apply. Save it as a new branch separately.", "{count} commits are not carried by Apply. Save them as a new branch separately."), "warning")) end
+	if type(data.error) == "string" then table.insert(body, c.banner("git-error", "error", "warn", data.error)) end
+	return i18n.t("workspaces.preview_title", "Preview apply: {name}", { name = checkout.name }), body, {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "apply", label = i18n.t("workspaces.apply_to_source", "Apply to source"), variant = "primary", disabled = type(data.error) == "string"}}
+end
+local function remove_spec(checkout: any, data: any): (string, {any}, {any})
+	local body = {c.note(i18n.t("workspaces.remove_note", "Remove {path}? The source folder is not deleted.", { path = checkout.path })), c.note(i18n.t("workspaces.remove_warning", "Ignored files, caches (including node_modules), and files over 100 MB are NOT counted in source changes. They are deleted too. Unreturned commits are lost unless saved as a branch."), "warning")}
+	append(body, info_body(data))
+	local choices = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}}
+	if data.commits and type(data.commits) == "table" and data.commits.count > 0 then table.insert(choices, {id = "save-remove", label = i18n.t("workspaces.save_branch_then_remove", "Save branch, then remove"), variant = "primary"}) end
+	table.insert(choices, {id = "remove", label = i18n.t("common.remove", "Remove"), variant = "danger", disabled = type(data.error) == "string"})
+	return i18n.t("workspaces.remove_title", "Remove workspace: {name}", { name = checkout.name }), body, choices
+end
 local function form(s: any, kind: string, checkout: any?, source: string?)
 	local w = s.workspaces
 	close(w)
-	local titles = {new = "New workspace", fork = "Fork workspace", branch = "Save commits as a new branch", ["save-remove"] = "Save commits as branch, then remove"}
-	local d = dialog(w, kind, titles[kind], {c.note(if source then "Capture / apply target: " .. source else "Workspace: " .. checkout.name)}, {{id = "cancel", label = "Cancel"}, {id = "submit", label = if kind == "save-remove" then "Save branch & remove" else "Create", variant = if kind == "save-remove" then "danger" else "primary"}}, {checkout = checkout, source = source, field = tf.new(""), all = false})
-	if kind == "branch" or kind == "save-remove" then table.insert(d.body, c.note("Commits only; working-tree source changes are not applied. Choose a branch that does not exist in the source repository."))
-	else table.insert(d.body, c.note("1–64 lowercase letters, numbers, dots, underscores or hyphens; begin with a letter or number. Names are unique across OVNFS.")) end
+	local title, body, btns = form_spec(kind, checkout, source, nil)
+	local d = dialog(w, kind, title, body, btns, {checkout = checkout, source = source, field = tf.new(""), all = false})
 	d.focus = 0 -- The text field precedes the buttons in the tab order.
 	s.cx:frame({{"focus", "layer.workspace.form.name"}})
 end
 local function show(s: any, checkout: any, kind: string)
 	local w = s.workspaces
 	close(w)
-	local d = dialog(w, "loading", "Checking " .. checkout.name .. "…", {c.note("Reading OVNFS and Git…")}, buttons())
+	local d = dialog(w, "loading", i18n.t("workspaces.checking_title", "Checking {name}…", { name = checkout.name }), {c.note(i18n.t("workspaces.reading_ovnfs_git", "Reading OVNFS and Git…"))}, buttons(), {loading_kind = "checkout", checkout = checkout})
 	details(s, checkout, function(data)
 		if w.dialog ~= d then return end
 		if kind == "preview" then
-			local body = result_body(data)
-			table.insert(body, c.note("This preview does not write files. Applying writes clean changes and conflict markers into the target folder."))
-			if data.details.commits and type(data.details.commits) == "table" and data.details.commits.count > 0 then table.insert(body, c.note(tostring(data.details.commits.count) .. " commits are not carried by Apply. Save them as a new branch separately.", "warning")) end
-			if type(data.error) == "string" then table.insert(body, c.banner("git-error", "error", "warn", data.error)) end
-			dialog(w, "apply", "Preview apply: " .. checkout.name, body, {{id = "cancel", label = "Cancel"}, {id = "apply", label = "Apply to source", variant = "primary", disabled = type(data.error) == "string"}}, {checkout = checkout, info = data})
+			local title, body, btns = apply_spec(checkout, data)
+			dialog(w, "apply", title, body, btns, {checkout = checkout, info = data})
 		elseif kind == "remove" then
-			local body = {c.note("Remove " .. checkout.path .. "? The source folder is not deleted."), c.note("Ignored files, caches (including node_modules), and files over 100 MB are NOT counted in source changes. They are deleted too. Unreturned commits are lost unless saved as a branch.", "warning")}
-			append(body, info_body(data))
-			local choices = {{id = "cancel", label = "Cancel"}}
-			if data.commits and type(data.commits) == "table" and data.commits.count > 0 then table.insert(choices, {id = "save-remove", label = "Save branch, then remove", variant = "primary"}) end
-			table.insert(choices, {id = "remove", label = "Remove", variant = "danger", disabled = type(data.error) == "string"})
-			dialog(w, "remove", "Remove workspace: " .. checkout.name, body, choices, {checkout = checkout, info = data})
-		else dialog(w, "changes", "Changes: " .. checkout.name, info_body(data), {{id = "cancel", label = "Close"}}) end
+			local title, body, choices = remove_spec(checkout, data)
+			dialog(w, "remove", title, body, choices, {checkout = checkout, info = data})
+		else dialog(w, "changes", i18n.t("workspaces.changes_title", "Changes: {name}", { name = checkout.name }), info_body(data), {{id = "cancel", label = i18n.t("common.close", "Close")}}, {checkout = checkout, info = data}) end
 	end, if kind == "preview" then "preview" else "details")
 end
 local function submit(s: any, id: string)
@@ -407,9 +431,48 @@ local function submit(s: any, id: string)
 	elseif id == "apply" or id == "remove" then req = payload(checkout, id); req.expected = d.info.token end
 	if not req then return end
 	operate(s, req, checkout, function(data)
-		if req.action == "apply" then dialog(w, "result", "Apply result: " .. checkout.name, result_body(data), {{id = "cancel", label = "Close"}})
-		else close(w); s.cx:toast("success", if req.action == "remove" or req.action == "save-before-remove" then "Workspace removed" elseif req.action == "branch" then "Commits saved as branch" else "Workspace created", if req.action == "fork" then req.branch else req.name) end
+		if req.action == "apply" then dialog(w, "result", i18n.t("workspaces.apply_result_title", "Apply result: {name}", { name = checkout.name }), result_body(data), {{id = "cancel", label = i18n.t("common.close", "Close")}}, {checkout = checkout, info = data})
+		else close(w); s.cx:toast("success", if req.action == "remove" or req.action == "save-before-remove" then i18n.t("workspaces.toast_removed", "Workspace removed") elseif req.action == "branch" then i18n.t("workspaces.toast_branch_saved", "Commits saved as branch") else i18n.t("workspaces.toast_created", "Workspace created"), if req.action == "fork" then req.branch else req.name) end
 	end)
+end
+function M.refresh_locale(s: any)
+	local d = s.workspaces and s.workspaces.dialog
+	if not d then return end
+	local disabled: {[string]: any} = {}
+	for _, b in d.buttons or {} do disabled[b.id] = b.disabled end
+	local function apply_btns(fresh: {any})
+		for _, b in fresh do if disabled[b.id] ~= nil then b.disabled = disabled[b.id] end end
+		d.buttons = fresh
+	end
+	if d.kind == "menu" and d.checkout then
+		apply_btns(menu_choices(d.checkout))
+	elseif d.kind == "new" or d.kind == "fork" or d.kind == "branch" or d.kind == "save-remove" then
+		local title, body, btns = form_spec(d.kind, d.checkout, d.source, d.project_folder)
+		d.title = title; d.body = body; apply_btns(btns)
+	elseif d.kind == "loading" then
+		if d.loading_kind == "capture_root" and d.project_folder then
+			d.title = i18n.t("workspaces.checking_capture_root", "Checking capture root…")
+			d.body = {c.note(i18n.t("workspaces.project_folder", "Project folder: {folder}", { folder = d.project_folder }))}
+		elseif d.checkout then
+			d.title = i18n.t("workspaces.checking_title", "Checking {name}…", { name = d.checkout.name })
+			d.body = {c.note(i18n.t("workspaces.reading_ovnfs_git", "Reading OVNFS and Git…"))}
+		end
+		apply_btns(buttons())
+	elseif d.kind == "apply" and d.checkout and d.info then
+		local title, body, btns = apply_spec(d.checkout, d.info)
+		d.title = title; d.body = body; apply_btns(btns)
+	elseif d.kind == "remove" and d.checkout and d.info then
+		local title, body, btns = remove_spec(d.checkout, d.info)
+		d.title = title; d.body = body; apply_btns(btns)
+	elseif d.kind == "changes" and d.checkout and d.info then
+		d.title = i18n.t("workspaces.changes_title", "Changes: {name}", { name = d.checkout.name })
+		d.body = info_body(d.info)
+		apply_btns({{id = "cancel", label = i18n.t("common.close", "Close")}})
+	elseif d.kind == "result" and d.checkout and d.info then
+		d.title = i18n.t("workspaces.apply_result_title", "Apply result: {name}", { name = d.checkout.name })
+		d.body = result_body(d.info)
+		apply_btns({{id = "cancel", label = i18n.t("common.close", "Close")}})
+	end
 end
 local function choose(s: any, verb: string, key: string)
 	local w = s.workspaces
@@ -425,15 +488,16 @@ local function choose(s: any, verb: string, key: string)
 	if verb == "add-project" then w.add_project(s, key); return end
 	if verb == "new" then
 		close(w)
-		local d = dialog(w, "loading", "Checking capture root…", {c.note("Project folder: " .. key)}, buttons())
+		local d = dialog(w, "loading", i18n.t("workspaces.checking_capture_root", "Checking capture root…"), {c.note(i18n.t("workspaces.project_folder", "Project folder: {folder}", { folder = key }))}, buttons(), {loading_kind = "capture_root", project_folder = key})
 		local flow = w.flow
 		request({action = "roots", paths = {key}}, function(roots, err)
 			if w.dialog ~= d then return end
 			local root = roots and roots[key]
-			if err or not root or root.error then failure(s, err or (root and root.error) or "Cannot resolve source folder"); return end
+			if err or not root or root.error then failure(s, err or (root and root.error) or i18n.t("workspaces.cannot_resolve_source", "Cannot resolve source folder")); return end
 			w.roots[key] = root
 			form(s, "new", nil, root.source)
-			table.insert(w.dialog.body, 1, c.note("Project folder: " .. key))
+			w.dialog.project_folder = key
+			table.insert(w.dialog.body, 1, c.note(i18n.t("workspaces.project_folder", "Project folder: {folder}", { folder = key })))
 			s.cx:render()
 		end, function() return alive(s) and w.active and w.flow == flow end)
 		return
@@ -443,11 +507,7 @@ local function choose(s: any, verb: string, key: string)
 	local checkout = target(w, key)
 	if not checkout then return end
 	if verb == "menu" then
-		local choices = {}
-		for _, item in {{"open", "New chat", "play"}, {"changes", "Show source changes / commits", "search"}, {"fork", "Fork workspace", "branch"}, {"preview", "Preview apply to source", "arrow-up"}, {"branch", "Save commits as branch", "branch"}, {"remove", "Remove workspace", "trash"}} do
-			if item[1] ~= "branch" or checkout.git then table.insert(choices, {id = item[1], label = item[2], icon = item[3]}) end
-		end
-		close(w); dialog(w, "menu", checkout.name, {}, choices, {checkout = checkout}); return
+		close(w); dialog(w, "menu", checkout.name, {}, menu_choices(checkout), {checkout = checkout}); return
 	end
 	if verb == "open" then close(w); w.launch(s, checkout.path)
 	elseif verb == "fork" or verb == "branch" then form(s, verb, checkout, nil)
@@ -543,16 +603,23 @@ function M.view(s: any): {any}
 		keys[key] = {kind = kind, key = value}; table.insert(order, key)
 		table.insert(rows, ui.node("item", {key = key, label = string.rep("\u{00a0}\u{00a0}", depth) .. label, detail = detail, icon = icon, role = "tern-projects.workspace-row", title = label .. (if detail then "\n" .. detail else ""), actions = {click = act(kind, value)}}))
 	end
-	local nodes: {any} = {ui.el("div", {key = "wsbar", class = "tp-bar"}, {c.note("OVNFS · " .. w.state), c.grow(), c.button("Add project", "create", {size = "sm", icon = "plus"}), c.icon_button("redo", act("refresh"), "Refresh workspaces", {size = "sm"})})}
+	local state_labels = {
+		loading = i18n.t("workspaces.state_loading", "loading"),
+		running = i18n.t("workspaces.state_running", "running"),
+		stopped = i18n.t("workspaces.state_stopped", "stopped"),
+		error = i18n.t("workspaces.state_error", "error"),
+		missing = i18n.t("workspaces.state_missing", "missing"),
+	}
+	local nodes: {any} = {ui.el("div", {key = "wsbar", class = "tp-bar"}, {c.note(i18n.t("workspaces.bar_label", "OVNFS · {state}", { state = state_labels[w.state] or w.state })), c.grow(), c.button(i18n.t("workspaces.add_project", "Add project"), "create", {size = "sm", icon = "plus"}), c.icon_button("redo", act("refresh"), i18n.t("workspaces.refresh_title", "Refresh workspaces"), {size = "sm"})})}
 	if w.state ~= "running" then
-		local text = if w.state == "loading" then "Checking OVNFS…" elseif w.state == "stopped" then "OVNFS is not running" else "OVNFS error"
-		table.insert(nodes, c.banner("ws-status", if w.state == "error" then "error" else "info", nil, text .. (if w.state ~= "stopped" and w.status_error then ": " .. fmt.error(w.status_error) else ""), if w.state == "stopped" then {c.button("Start", act("start"), {size = "sm", variant = "primary"})} else nil))
+		local text = if w.state == "loading" then i18n.t("workspaces.status_checking", "Checking OVNFS…") elseif w.state == "stopped" then i18n.t("workspaces.status_stopped", "OVNFS is not running") else i18n.t("workspaces.status_error", "OVNFS error")
+		table.insert(nodes, c.banner("ws-status", if w.state == "error" then "error" else "info", nil, text .. (if w.state ~= "stopped" and w.status_error then ": " .. fmt.error(w.status_error) else ""), if w.state == "stopped" then {c.button(i18n.t("common.start", "Start"), act("start"), {size = "sm", variant = "primary"})} else nil))
 	end
-	if w.agents_unknown then table.insert(nodes, c.banner("ws-agents", "info", nil, "Agent status is unavailable. Applying or removing still requires a live Tern agent check.")) end
-	if w.external_busy or w.busy then table.insert(nodes, c.banner("ws-pending", "info", nil, "A workspace operation is in progress. It continues across plugin reloads; no operation will be replayed.", nil, true)) end
+	if w.agents_unknown then table.insert(nodes, c.banner("ws-agents", "info", nil, i18n.t("workspaces.agents_unknown", "Agent status is unavailable. Applying or removing still requires a live Tern agent check."))) end
+	if w.external_busy or w.busy then table.insert(nodes, c.banner("ws-pending", "info", nil, i18n.t("workspaces.op_in_progress", "A workspace operation is in progress. It continues across plugin reloads; no operation will be replayed."), nil, true)) end
 	if w.error then table.insert(nodes, c.banner("ws-error", "error", "warn", w.error)) end
-	if w.membership == "loading" then table.insert(nodes, c.banner("ws-membership", "info", nil, "Loading Mine projects and workspace membership…"))
-	elseif w.membership == "error" then table.insert(nodes, c.banner("ws-membership", "error", "warn", "Cannot load workspace project membership: " .. fmt.error(w.membership_error))) end
+	if w.membership == "loading" then table.insert(nodes, c.banner("ws-membership", "info", nil, i18n.t("workspaces.membership_loading", "Loading Mine projects and workspace membership…")))
+	elseif w.membership == "error" then table.insert(nodes, c.banner("ws-membership", "error", "warn", i18n.t("workspaces.membership_error", "Cannot load workspace project membership: {err}", { err = fmt.error(w.membership_error) }))) end
 	local agents = grouped_agents(w)
 	local function checkout_rows(prefix: string, checkouts: {any})
 		local seen = {}
@@ -562,13 +629,13 @@ function M.view(s: any): {any}
 			local cached = w.cache[checkout.name]
 			local info = cached and cached.info
 			local count = if info then tostring(#(info.changes or {})) else "…"
-			local description = count .. " source changes"
-			if info and info.commits and type(info.commits) == "table" then description ..= " · " .. tostring(info.commits.count) .. " commits not brought back" end
-			if cached and (cached.error or (info and type(info.error) == "string")) then description ..= " · details unavailable" end
+			local description = i18n.t("workspaces.row_changes", "{count} source changes", { count = count })
+			if info and info.commits and type(info.commits) == "table" then description ..= i18n.t("workspaces.row_commits", " · {count} commits not brought back", { count = tostring(info.commits.count) }) end
+			if cached and (cached.error or (info and type(info.error) == "string")) then description ..= i18n.t("workspaces.row_details_unavailable", " · details unavailable") end
 			description ..= " · " .. string.sub(checkout.touched, 1, 19):gsub("T", " ")
 			row("checkout:" .. prefix .. checkout.name, checkout.name, description, "menu", checkout.name, if depth > 1 then "branch" else "folder-open", depth)
 			for _, agent in agents[checkout.name] or {} do
-				local labels = {working = "Working", waiting_input = "Waiting for you", idle = "Idle", done = "Done", failed = "Failed", exited = "Idle"}
+				local labels = {working = i18n.t("state.working", "Working"), waiting_input = i18n.t("state.waiting_input_long", "Waiting for you"), idle = i18n.t("state.idle", "Idle"), done = i18n.t("state.done", "Done"), failed = i18n.t("state.failed", "Failed"), exited = i18n.t("state.idle", "Idle")}
 				row("agent:" .. prefix .. tostring(agent.pane), labels[agent.state] or labels.idle, agent.title, "agent", tostring(agent.pane), if agent.state == "working" then "play" elseif agent.state == "waiting_input" then "bell" elseif agent.state == "failed" then "warn" else "circle", depth + 1)
 			end
 			for _, child in checkouts do if child.parent_name == checkout.name then checkout_row(child, depth + 1) end end
@@ -585,7 +652,7 @@ function M.view(s: any): {any}
 			local prefix = tostring(project.id) .. ":" .. folder .. ":"
 			local resolved = w.roots[folder]
 			local root = resolved and resolved.source
-			local detail = if resolved and resolved.error then "Source unavailable: " .. fmt.error(resolved.error) else "New workspace"
+			local detail = if resolved and resolved.error then i18n.t("workspaces.source_unavailable", "Source unavailable: {err}", { err = fmt.error(resolved.error) }) else i18n.t("workspaces.new_workspace", "New workspace")
 			row("synthetic:" .. prefix .. "new", fmt.path(folder), detail, "new", folder, "folder-plus", 0)
 			local checkouts = {}
 			for _, checkout in w.checkouts do
@@ -610,18 +677,18 @@ function M.view(s: any): {any}
 	end
 	table.sort(unassigned)
 	if #unassigned > 0 then
-		table.insert(rows, c.header("synthetic:unassigned", "Not in a project"))
+		table.insert(rows, c.header("synthetic:unassigned", i18n.t("workspaces.unassigned_header", "Not in a project")))
 		for _, source in unassigned do
 			local group = sources[source]
 			local prefix = "unassigned:" .. source .. ":"
 			table.insert(rows, ui.el("div", {key = "synthetic:" .. prefix .. "source", class = "tp-ws-source"}, {
 				ui.node("text", {text = fmt.path(group.source), title = group.source, lines = 3, role = "tern-projects.workspace-path"}),
 			}))
-			row("synthetic:" .. prefix .. "add", "Add as project", group.source, "add-project", group.source, "plus", 0)
+			row("synthetic:" .. prefix .. "add", i18n.t("workspaces.add_as_project", "Add as project"), group.source, "add-project", group.source, "plus", 0)
 			checkout_rows(prefix, group.checkouts)
 		end
 	end
-	if w.membership == "ready" and #w.projects == 0 and #w.checkouts == 0 then table.insert(rows, c.empty("ws-empty", "folder-plus", "Add a project to see its workspaces", "Uses the same curated Mine projects and folders as Projects. Non-Git folders work too.")) end
+	if w.membership == "ready" and #w.projects == 0 and #w.checkouts == 0 then table.insert(rows, c.empty("ws-empty", "folder-plus", i18n.t("workspaces.empty_title", "Add a project to see its workspaces"), i18n.t("workspaces.empty_body", "Uses the same curated Mine projects and folders as Projects. Non-Git folders work too."))) end
 	w.rows, w.order = keys, order
 	table.insert(nodes, ui.node("list", {key = "workspace", selected = if w.selected and keys[w.selected] then "main.workspace." .. w.selected else nil, max = 1, role = "tern-projects.rows"}, rows))
 	return nodes
@@ -631,15 +698,15 @@ function M.layer(s: any): any
 	if not d then return nil end
 	local body = table.clone(d.body)
 	if d.field then
-		table.insert(body, c.label(if d.kind == "branch" or d.kind == "save-remove" then "New branch name" else "Workspace name"))
-		table.insert(body, ui.el("div", {key = "form"}, {ui.node("input", {key = "name", text = d.field.text, cursor = tf.utf16(d.field), anchor = if d.all then 0 else nil, placeholder = if d.kind == "branch" or d.kind == "save-remove" then "saved-work" else "workspace-name", aria = "Workspace or branch name"})}))
+		table.insert(body, c.label(if d.kind == "branch" or d.kind == "save-remove" then i18n.t("workspaces.field_branch_label", "New branch name") else i18n.t("workspaces.field_workspace_label", "Workspace name")))
+		table.insert(body, ui.el("div", {key = "form"}, {ui.node("input", {key = "name", text = d.field.text, cursor = tf.utf16(d.field), anchor = if d.all then 0 else nil, placeholder = if d.kind == "branch" or d.kind == "save-remove" then "saved-work" else "workspace-name", aria = i18n.t("workspaces.field_aria", "Workspace or branch name")})}))
 	end
-	if w.busy then table.insert(body, c.note("Working… The operation continues if this panel closes or the plugin reloads.")) end
+	if w.busy then table.insert(body, c.note(i18n.t("workspaces.busy_note", "Working… The operation continues if this panel closes or the plugin reloads."))) end
 	if d.error then table.insert(body, c.banner("error", "error", "warn", d.error)) end
 	local choices = {}
 	for i, b in d.buttons do table.insert(choices, c.button(b.label, act("dialog", b.id), {key = b.id, variant = b.variant, icon = b.icon, focused = d.focus == i, disabled = b.disabled or (w.busy and b.id ~= "cancel")})) end
 	if d.kind == "menu" then
-		return ui.node("overlay", {key = "workspace", modal = true, size = "sm", head = d.title, role = "tern-projects.dialog"}, {ui.el("div", {class = "tp-ws-menu"}, choices), c.footer({c.button("Cancel", act("dialog", "cancel"), {variant = "ghost"})})})
+		return ui.node("overlay", {key = "workspace", modal = true, size = "sm", head = d.title, role = "tern-projects.dialog"}, {ui.el("div", {class = "tp-ws-menu"}, choices), c.footer({c.button(i18n.t("common.cancel", "Cancel"), act("dialog", "cancel"), {variant = "ghost"})})})
 	end
 	return ui.node("overlay", {key = "workspace", modal = true, size = if d.kind == "remove" then "md" else "sm", head = d.title, role = "tern-projects.dialog"}, {ui.el("div", {class = "tp-form tp-ws-form"}, body), c.footer(choices)})
 end

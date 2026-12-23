@@ -2,6 +2,7 @@
 -- A keyboard-driven model for Tern's native `picker` sheet. The panel owns one at a time.
 local tf = require("./textfield")
 local input = require("./input")
+local i18n = require("./i18n")
 local ui = tern.ui
 local picker = {}
 
@@ -50,7 +51,7 @@ function picker.new(spec: any): Picker
 		title = spec.title,
 		subtitle = spec.subtitle,
 		icon = spec.icon,
-		noun = spec.noun or "items",
+		noun = spec.noun or i18n.t("common.default_noun", "items"),
 		placeholder = spec.placeholder,
 		items = spec.items or {},
 		query = if spec.search then tf.new(spec.query or "") else nil,
@@ -253,7 +254,7 @@ function picker.view(p: Picker, busy: boolean?): any
 			local sel = picker.selected_item(p)
 			if p.filter and (not sel or sel.disabled) then disabled = true end
 		end
-		local label = if busy and a.id == "close" then "Hide" elseif busy and a.primary and p.busy_label then p.busy_label else a.label
+		local label = if busy and a.id == "close" then i18n.t("common.hide", "Hide") elseif busy and a.primary and p.busy_label then p.busy_label else a.label
 		table.insert(actions, {id = a.id, label = label, keys = a.keys, primary = a.primary, danger = a.danger, ["end"] = a["end"], disabled = disabled})
 	end
 	local props: any = {

@@ -2,6 +2,7 @@
 -- Window-only: open chat panes across this window's sessions/tabs, for cycling
 -- and the Open chats switcher. Focus switches session and reveals the pane.
 local fmt = require("./fmt")
+local i18n = require("./i18n")
 local M = {}
 
 local HARNESSES = { "omp", "claude", "codex", "pi", "opencode", "cursor-agent", "agent" }
@@ -107,7 +108,7 @@ end
 function M.cycle(cx: any, dir: number): boolean
 	local list = M.list(cx)
 	if #list == 0 then
-		cx:toast("info", "No open chats", "Start a chat to switch between open chats.")
+		cx:toast("info", i18n.t("open_chats.empty_title", "No open chats"), i18n.t("open_chats.empty_body", "Start a chat to switch between open chats."))
 		return false
 	end
 	local focused = cx.session:focused()
@@ -123,7 +124,7 @@ function M.cycle(cx: any, dir: number): boolean
 	end
 	local entry = list[next_idx]
 	local ok = M.focus(cx, entry.pane)
-	if not ok then cx:toast("error", "Could not focus chat", entry.title or tostring(entry.pane)) end
+	if not ok then cx:toast("error", i18n.t("open_chats.focus_failed", "Could not focus chat"), entry.title or tostring(entry.pane)) end
 	return ok
 end
 

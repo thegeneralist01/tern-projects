@@ -303,7 +303,7 @@ settle()
 check(renders == renders_before, "a late backend reply after unmount does not render")
 print("Recents scope: " .. tostring(assertions) .. " assertions passed (no model or network)")
 '''
-    names = ("textfield", "fmt", "input", "ui", "project-editor", "picker", "resume", "chat-launch", "workspaces", "sidebar-view", "panel")
+    names = ("i18n", "textfield", "fmt", "input", "ui", "project-editor", "picker", "resume", "chat-launch", "workspaces", "sidebar-view", "panel")
     modules = []
     for name in names:
         path = root / ("blocks/panel.luau" if name == "panel" else f"lib/{name}.luau")

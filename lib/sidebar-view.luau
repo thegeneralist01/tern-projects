@@ -3,6 +3,7 @@
 -- host badges and remote host labels. No state, no I/O.
 local ui = tern.ui
 local fmt = require("./fmt")
+local i18n = require("./i18n")
 local v = {}
 
 -- ── Hosts ────────────────────────────────────────────────────────────────────
@@ -58,9 +59,9 @@ end
 
 -- Elapsed time as 12s, 3m, 1h.
 function v.elapsed(seconds: number): string
-	if seconds < 60 then return math.max(0, math.floor(seconds)) .. "s" end
-	if seconds < 3600 then return math.floor(seconds / 60) .. "m" end
-	return math.floor(seconds / 3600) .. "h"
+	if seconds < 60 then return i18n.t("time.elapsed_sec", "{n}s", { n = math.max(0, math.floor(seconds)) }) end
+	if seconds < 3600 then return i18n.t("time.elapsed_min", "{n}m", { n = math.floor(seconds / 60) }) end
+	return i18n.t("time.elapsed_hour", "{n}h", { n = math.floor(seconds / 3600) })
 end
 
 -- {icon, tone, text, active} for a live agent row.
@@ -71,15 +72,15 @@ function v.live_state(row: any, now: number?): any
 	local tone = LIVE_TONE[state] or "muted"
 	local text
 	if state == "working" then
-		text = "Working " .. v.elapsed(at - (row.since or at))
+		text = i18n.t("state.working", "Working") .. " " .. v.elapsed(at - (row.since or at))
 	elseif state == "waiting_input" then
-		text = "Needs you " .. v.elapsed(at - (row.since or at))
+		text = i18n.t("state.waiting_input", "Needs you") .. " " .. v.elapsed(at - (row.since or at))
 	elseif state == "done" then
-		text = "Done"
+		text = i18n.t("state.done", "Done")
 	elseif state == "failed" then
-		text = "Failed"
+		text = i18n.t("state.failed", "Failed")
 	else
-		text = "Idle"
+		text = i18n.t("state.idle", "Idle")
 	end
 	return {icon = icon, tone = tone, text = text, active = state == "working" or state == "waiting_input"}
 end
@@ -117,9 +118,9 @@ end
 -- "#123 ✓" / "#123 ✗" / "#123 ◔" / "#123 draft" / "#123 merged" / "#123 closed".
 function v.pr_label(pr: any): string
 	local state = pr.state or "OPEN"
-	if state == "MERGED" then return "#" .. tostring(pr.number) .. " merged" end
-	if state == "CLOSED" then return "#" .. tostring(pr.number) .. " closed" end
-	if pr.draft then return "#" .. tostring(pr.number) .. " draft" end
+	if state == "MERGED" then return "#" .. tostring(pr.number) .. " " .. i18n.t("pr.merged", "merged") end
+	if state == "CLOSED" then return "#" .. tostring(pr.number) .. " " .. i18n.t("pr.closed", "closed") end
+	if pr.draft then return "#" .. tostring(pr.number) .. " " .. i18n.t("pr.draft", "draft") end
 	local mark = if pr.checks == "failing" then " ✗" elseif pr.checks == "pending" then " ◔" elseif pr.checks == "passing" then " ✓" else ""
 	return "#" .. tostring(pr.number) .. mark
 end
@@ -128,7 +129,7 @@ end
 function v.pr_span(pr: any): any
 	local tone = v.pr_tone(pr)
 	local sp = ui.link(v.pr_label(pr), pr.url or "", "mono " .. tone)
-	sp.title = (pr.title or "Pull request") .. (if pr.branch then " · " .. pr.branch else "")
+	sp.title = (pr.title or i18n.t("agent.pull_request", "Pull request")) .. (if pr.branch then " · " .. pr.branch else "")
 	return sp
 end
 

@@ -7,6 +7,7 @@
 -- moves or resizes a pane and never reflows the tab's terminals. Panels share
 -- their view state through `sidebar-state:v1`; the window syncs the shown
 -- tab's panel whenever the shown tab changes.
+local i18n = require("./i18n")
 local M = {}
 local KIND = "tern-projects.panel"
 local OPEN_KEY = "sidebar:v1"
@@ -225,7 +226,7 @@ local function host_label(cx: any): string
 		if type(host.name) == "string" and host.name ~= "" then return host.name end
 		if type(host.address) == "string" and host.address ~= "" then return host.address end
 	end
-	return "this host"
+	return i18n.t("sidebar.this_host", "this host")
 end
 
 -- A panel block lives on the current host; remote hosts need tern-projects
@@ -595,10 +596,14 @@ end
 local function show(cx: any, mode: string?, cwd: string?): number?
 	if not host_panel_supported(cx) then
 		if host_is_local(cx) then
-			cx:toast("error", "Projects sidebar unavailable", "This tab cannot show a sidebar.")
+			cx:toast("error", i18n.t("sidebar.unavailable_title", "Projects sidebar unavailable"), i18n.t("sidebar.unavailable_body", "This tab cannot show a sidebar."))
 		else
 			local name = host_label(cx)
-			cx:toast("error", "Projects isn't available on " .. name, "Run `tern plugin install github.com/thegeneralist01/tern-projects` in a pane on " .. name .. ", then try again.")
+			cx:toast(
+				"error",
+				i18n.t("sidebar.remote_unavailable_title", "Projects isn't available on {host}", { host = name }),
+				i18n.t("sidebar.remote_unavailable_body", "Run `tern plugin install github.com/thegeneralist01/tern-projects` in a pane on {host}, then try again.", { host = name })
+			)
 		end
 		return nil
 	end
@@ -612,7 +617,7 @@ local function show(cx: any, mode: string?, cwd: string?): number?
 	end
 	local panel = by_tab[tab]
 	if panel == nil then
-		cx:toast("error", "Projects sidebar unavailable", "This tab cannot show a sidebar.")
+		cx:toast("error", i18n.t("sidebar.unavailable_title", "Projects sidebar unavailable"), i18n.t("sidebar.unavailable_body", "This tab cannot show a sidebar."))
 		return nil
 	end
 	local focused = cx.session:focused()

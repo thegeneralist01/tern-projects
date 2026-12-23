@@ -1,5 +1,6 @@
 --!strict
 -- Build in plugin data, never in the watched/replaced package directory.
+local i18n = require("./i18n")
 local backend = {}
 local building = false
 local ready: string? = nil
@@ -40,14 +41,14 @@ local function inputs(): string
 end
 
 function backend.status(): string?
-	return building and "Building Rust backend…" or nil
+	return building and i18n.t("backend.building", "Building Rust backend…") or nil
 end
 
 function backend.ensure(cb: (string?, string?) -> ())
 	if ready then cb(ready, nil); return end
 	if building then table.insert(waiters, cb); return end
 	local ok, source = pcall(inputs)
-	if not ok then cb(nil, "Cannot read backend sources: " .. tostring(source)); return end
+	if not ok then cb(nil, i18n.t("backend.read_sources_failed", "Cannot read backend sources: {err}", { err = tostring(source) })); return end
 	local cached, stamp = pcall(tern.fs.read, root .. "/inputs.json")
 	if cached and stamp == source and tern.fs.exists(executable) then
 		ready = executable
@@ -119,17 +120,17 @@ function backend.ensure(cb: (string?, string?) -> ())
 			if finished then return end
 			if result.status ~= 0 or result.timed_out then
 				tern.log.error("Cargo build output:\n" .. result.stdout .. result.stderr)
-				local detail = if result.timed_out then "Build timed out after 20 minutes." else diagnostics(if result.stderr ~= "" then result.stderr else result.stdout)
-				if detail == "" then detail = "Cargo exited with status " .. tostring(result.status) .. "." end
-				finish(nil, "Backend build failed. " .. detail .. "\nRefresh to retry. Full compiler output is in Tern's log.")
+				local detail = if result.timed_out then i18n.t("backend.build_timed_out", "Build timed out after 20 minutes.") else diagnostics(if result.stderr ~= "" then result.stderr else result.stdout)
+				if detail == "" then detail = i18n.t("backend.cargo_exit_status", "Cargo exited with status {status}.", { status = tostring(result.status) }) end
+				finish(nil, i18n.t("backend.build_failed", "Backend build failed. {detail}\nRefresh to retry. Full compiler output is in Tern's log.", { detail = detail }))
 				return
 			end
-			if not tern.fs.exists(executable) then finish(nil, "Cargo succeeded but the backend executable is missing: " .. executable); return end
+			if not tern.fs.exists(executable) then finish(nil, i18n.t("backend.exe_missing", "Cargo succeeded but the backend executable is missing: {path}", { path = executable })); return end
 			local saved, saveErr = pcall(tern.fs.write, root .. "/inputs.json", source)
-			if not saved then finish(nil, "Cannot save backend build state: " .. tostring(saveErr)); return end
+			if not saved then finish(nil, i18n.t("backend.save_state_failed", "Cannot save backend build state: {err}", { err = tostring(saveErr) })); return end
 			finish(executable, nil)
 		end)
-		if not started then finish(nil, "Cannot start Cargo. Check your Rust installation, then Refresh to retry: " .. tostring(err)) end
+		if not started then finish(nil, i18n.t("backend.start_cargo_failed", "Cannot start Cargo. Check your Rust installation, then Refresh to retry: {err}", { err = tostring(err) })) end
 	end
 	local started, err = pcall(function()
 		tern.fs.mkdir(root)
@@ -140,8 +141,8 @@ function backend.ensure(cb: (string?, string?) -> ())
 			if finished then return end
 			local sdk = (result.stdout:gsub("^%s+", ""):gsub("%s+$", ""))
 			if result.status ~= 0 or result.timed_out or sdk == "" then
-				local detail = if result.timed_out then "xcrun timed out after 10 seconds." else result.stderr
-				finish(nil, "Cannot select a macOS SDK. Install or select Apple developer tools, then Refresh to retry. " .. detail)
+				local detail = if result.timed_out then i18n.t("backend.xcrun_timed_out", "xcrun timed out after 10 seconds.") else result.stderr
+				finish(nil, i18n.t("backend.macos_sdk_failed", "Cannot select a macOS SDK. Install or select Apple developer tools, then Refresh to retry. {detail}", { detail = detail }))
 				return
 			end
 			compile({
@@ -153,7 +154,7 @@ function backend.ensure(cb: (string?, string?) -> ())
 			})
 		end)
 	end)
-	if not started then finish(nil, "Cannot prepare backend build: " .. tostring(err)) end
+	if not started then finish(nil, i18n.t("backend.prepare_failed", "Cannot prepare backend build: {err}", { err = tostring(err) })) end
 end
 
 return backend

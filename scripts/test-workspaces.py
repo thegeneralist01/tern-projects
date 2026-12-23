@@ -594,7 +594,7 @@ end
 print("Workspace frontend: " .. tostring(assertions) .. " assertions passed (no model or network)")
 '''
     modules = []
-    for name in ("textfield", "fmt", "input", "ui", "picker", "project-editor", "resume", "chat-launch", "workspaces", "sidebar-view", "panel"):
+    for name in ("i18n", "textfield", "fmt", "input", "ui", "picker", "project-editor", "resume", "chat-launch", "workspaces", "sidebar-view", "panel"):
         path = root / ("blocks/panel.luau" if name == "panel" else f"lib/{name}.luau")
         modules.append(f'modules["{name}"] = (function()\n{path.read_text()}\nend)()')
     fixture = fixture.replace("__MODULES__", "\n".join(modules))

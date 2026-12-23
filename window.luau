@@ -6,6 +6,7 @@ if tern.runtime.os == "ios" then
 end
 
 local fmt = require("./lib/fmt")
+local i18n = require("./lib/i18n")
 local resume = require("./lib/resume")
 local updates = require("./lib/updates")
 require("./lib/workspace-agents").start()
@@ -115,7 +116,7 @@ local function update_toast(cx: SessionContext, remaining: number)
 		tern.log.error("Cannot acknowledge plugin update toast: " .. tostring(err))
 		return
 	end
-	cx:toast("success", "Updated!", "Projects " .. version)
+	cx:toast("success", i18n.t("window.updated_title", "Updated!"), i18n.t("window.updated_detail", "Projects {version}", { version = version }))
 end
 
 tern.on("window_start", function(cx: SessionContext)
@@ -128,83 +129,92 @@ tern.timer(500, function(cx: SessionContext)
 	update_toast(cx, 65)
 end)
 
-tern.command({
-	id = "projects",
-	title = "Projects",
-	icon = "folder",
-	keys = { if tern.runtime.os == "macos" then "shift+cmd+b" else "ctrl+shift+b" },
-	run = function(cx)
-		migrate_keybinds(cx)
-		toggle(cx, "projects")
-	end,
-})
+local function register_commands()
+	tern.command({
+		id = "projects",
+		title = i18n.t("window.cmd.projects", "Projects"),
+		icon = "folder",
+		keys = { if tern.runtime.os == "macos" then "shift+cmd+b" else "ctrl+shift+b" },
+		run = function(cx)
+			migrate_keybinds(cx)
+			toggle(cx, "projects")
+		end,
+	})
 
-tern.command({
-	id = "search",
-	title = "Projects: Search",
-	icon = "search",
-	keys = { if tern.runtime.os == "macos" then "ctrl+alt+cmd+s" else "ctrl+alt+shift+s" },
-	run = function(cx)
-		migrate_keybinds(cx)
-		toggle(cx, "search")
-	end,
-})
+	tern.command({
+		id = "search",
+		title = i18n.t("window.cmd.search", "Projects: Search"),
+		icon = "search",
+		keys = { if tern.runtime.os == "macos" then "ctrl+alt+cmd+s" else "ctrl+alt+shift+s" },
+		run = function(cx)
+			migrate_keybinds(cx)
+			toggle(cx, "search")
+		end,
+	})
 
-tern.command({
-	id = "settings",
-	title = "Projects: Settings",
-	icon = "settings",
-	run = function(cx) toggle(cx, "settings") end,
-})
+	tern.command({
+		id = "settings",
+		title = i18n.t("window.cmd.settings", "Projects: Settings"),
+		icon = "settings",
+		run = function(cx) toggle(cx, "settings") end,
+	})
 
--- Global New chat: opens the place picker even when the sidebar is hidden.
--- Tern's preset owns Cmd+N (New window) and ⌥⌘N (New note), so the default
--- chords are ⇧⌘N for New chat and ⌥⌘M for the one-off harness picker on macOS.
-tern.command({
-	id = "new-chat",
-	title = "Projects: New chat",
-	icon = "pen",
-	keys = { if tern.runtime.os == "macos" then "shift+cmd+n" else "ctrl+alt+n" },
-	run = function(cx)
-		migrate_keybinds(cx)
-		panel_event(cx, "new-chat-launcher", tern.json.encode({ choose = false, cwd = focused_cwd(cx) }))
-	end,
-})
-tern.command({
-	id = "new-chat-with",
-	title = "Projects: New chat with…",
-	icon = "sparkle",
-	keys = { if tern.runtime.os == "macos" then "alt+cmd+m" else "ctrl+alt+m" },
-	run = function(cx)
-		migrate_keybinds(cx)
-		panel_event(cx, "new-chat-launcher", tern.json.encode({ choose = true, cwd = focused_cwd(cx) }))
-	end,
-})
+	-- Global New chat: opens the place picker even when the sidebar is hidden.
+	-- Tern's preset owns Cmd+N (New window) and ⌥⌘N (New note), so the default
+	-- chords are ⇧⌘N for New chat and ⌥⌘M for the one-off harness picker on macOS.
+	tern.command({
+		id = "new-chat",
+		title = i18n.t("window.cmd.new_chat", "Projects: New chat"),
+		icon = "pen",
+		keys = { if tern.runtime.os == "macos" then "shift+cmd+n" else "ctrl+alt+n" },
+		run = function(cx)
+			migrate_keybinds(cx)
+			panel_event(cx, "new-chat-launcher", tern.json.encode({ choose = false, cwd = focused_cwd(cx) }))
+		end,
+	})
+	tern.command({
+		id = "new-chat-with",
+		title = i18n.t("window.cmd.new_chat_with", "Projects: New chat with…"),
+		icon = "sparkle",
+		keys = { if tern.runtime.os == "macos" then "alt+cmd+m" else "ctrl+alt+m" },
+		run = function(cx)
+			migrate_keybinds(cx)
+			panel_event(cx, "new-chat-launcher", tern.json.encode({ choose = true, cwd = focused_cwd(cx) }))
+		end,
+	})
 
--- Open chats: quick switcher and cycling across this window's sessions and tabs.
-tern.command({
-	id = "open-chats",
-	title = "Projects: Open chats…",
-	icon = "activity",
-	keys = { if tern.runtime.os == "macos" then "alt+cmd+o" else "ctrl+alt+o" },
-	run = function(cx)
-		panel_event(cx, "open-chats", tern.json.encode({ chats = open_chats.list(cx) }))
-	end,
-})
-tern.command({
-	id = "next-open-chat",
-	title = "Projects: Next open chat",
-	icon = "activity",
-	keys = { if tern.runtime.os == "macos" then "ctrl+alt+cmd+]" else "ctrl+alt+shift+]" },
-	run = function(cx) open_chats.cycle(cx, 1) end,
-})
-tern.command({
-	id = "prev-open-chat",
-	title = "Projects: Previous open chat",
-	icon = "activity",
-	keys = { if tern.runtime.os == "macos" then "ctrl+alt+cmd+[" else "ctrl+alt+shift+[" },
-	run = function(cx) open_chats.cycle(cx, -1) end,
-})
+	-- Open chats: quick switcher and cycling across this window's sessions and tabs.
+	tern.command({
+		id = "open-chats",
+		title = i18n.t("window.cmd.open_chats", "Projects: Open chats…"),
+		icon = "activity",
+		keys = { if tern.runtime.os == "macos" then "alt+cmd+o" else "ctrl+alt+o" },
+		run = function(cx)
+			panel_event(cx, "open-chats", tern.json.encode({ chats = open_chats.list(cx) }))
+		end,
+	})
+	tern.command({
+		id = "next-open-chat",
+		title = i18n.t("window.cmd.next_open_chat", "Projects: Next open chat"),
+		icon = "activity",
+		keys = { if tern.runtime.os == "macos" then "ctrl+alt+cmd+]" else "ctrl+alt+shift+]" },
+		run = function(cx) open_chats.cycle(cx, 1) end,
+	})
+	tern.command({
+		id = "prev-open-chat",
+		title = i18n.t("window.cmd.prev_open_chat", "Projects: Previous open chat"),
+		icon = "activity",
+		keys = { if tern.runtime.os == "macos" then "ctrl+alt+cmd+[" else "ctrl+alt+shift+[" },
+		run = function(cx) open_chats.cycle(cx, -1) end,
+	})
+end
+
+register_commands()
+if type(tern.on) == "function" then
+	tern.on("locale", function()
+		register_commands()
+	end)
+end
 
 
 local function publish_shortcuts(cx: SessionContext, pane: number)
@@ -244,7 +254,7 @@ tern.route.link(function(link: any, cx: SessionContext)
 			cx:command("open_config")
 		else
 			cx:command("preferences")
-			cx:toast("info", "Customize Projects shortcuts", "Choose Keyboard and search for Projects.")
+			cx:toast("info", i18n.t("window.toast.shortcuts_title", "Customize Projects shortcuts"), i18n.t("window.toast.shortcuts_body", "Choose Keyboard and search for {name}.", { name = i18n.t("manifest.name", "Projects") }))
 		end
 		return { handled = true }
 	end
@@ -255,11 +265,11 @@ tern.route.link(function(link: any, cx: SessionContext)
 	if not found or type(pending) ~= "table" then return { handled = true } end
 	-- A claim never substitutes for the exact live Projects panel in this window.
 	if origin == nil or origin.block ~= KIND or pending.pane ~= link.pane or cx.session:focused() ~= link.pane then
-		cx:toast("error", "Chat not started", "Focus the Projects panel and try again.")
+		cx:toast("error", i18n.t("window.toast.chat_not_started", "Chat not started"), i18n.t("window.toast.focus_panel_retry", "Focus the Projects panel and try again."))
 		return { handled = true }
 	end
 	if cx.hosts:current().kind ~= "local" then
-		cx:toast("error", "Cannot launch a local chat on a remote host", "Switch to the local host first.")
+		cx:toast("error", i18n.t("window.toast.remote_local_only", "Cannot launch a local chat on a remote host"), i18n.t("window.toast.switch_local_first", "Switch to the local host first."))
 		return { handled = true }
 	end
 	local created = pending.created
@@ -270,13 +280,13 @@ tern.route.link(function(link: any, cx: SessionContext)
 		return { handled = true }
 	end
 	if type(cwd) ~= "string" or type(cmd) ~= "string" or cwd == "" or string.find(cwd, "[%z\r\n]") or string.find(cmd, "[%z\r\n]") then
-		cx:toast("error", "Invalid chat launch", "The working directory or command is missing or invalid.")
+		cx:toast("error", i18n.t("window.toast.invalid_launch", "Invalid chat launch"), i18n.t("window.toast.invalid_launch_body", "The working directory or command is missing or invalid."))
 		return { handled = true }
 	end
 	-- Consume before creating anything; a failed launch must not allow replay.
 	local consumed = pcall(tern.kv.set, key, nil)
 	if not consumed then
-		cx:toast("error", "Chat not started", "Cannot consume the chat launch authorization. Try again.")
+		cx:toast("error", i18n.t("window.toast.chat_not_started", "Chat not started"), i18n.t("window.toast.cannot_consume_auth", "Cannot consume the chat launch authorization. Try again."))
 		return { handled = true }
 	end
 	if pending.resuming then cmd = resume.command(cmd, cx.settings:get("agents")) end
@@ -291,11 +301,11 @@ tern.route.link(function(link: any, cx: SessionContext)
 		local ok, err = pcall(function()
 			tern.process.run(argv, {cwd = cwd}, function(result, win)
 				if win and result.status ~= 0 then
-					win:toast("error", "Could not open chat window", if result.stderr ~= "" then result.stderr else "Tern exited with status " .. tostring(result.status))
+					win:toast("error", i18n.t("window.toast.open_window_failed", "Could not open chat window"), if result.stderr ~= "" then result.stderr else i18n.t("window.toast.tern_exit_status", "Tern exited with status {status}", { status = result.status }))
 				end
 			end)
 		end)
-		if not ok then cx:toast("error", "Could not open chat window", tostring(err)) end
+		if not ok then cx:toast("error", i18n.t("window.toast.open_window_failed", "Could not open chat window"), tostring(err)) end
 		return { handled = true }
 	end
 	local ok, pane = pcall(function()
@@ -314,8 +324,8 @@ tern.route.link(function(link: any, cx: SessionContext)
 		return cx.layout:new_tab(opts)
 	end)
 	if not ok or pane == nil then
-		local destination = if placement == "tab" then "tab" else "split"
-		cx:toast("error", "Could not open chat " .. destination, if ok then "Tern did not create a " .. destination .. "." else tostring(pane))
+		local destination = if placement == "tab" then i18n.t("window.toast.dest_tab", "tab") else i18n.t("window.toast.dest_split", "split")
+		cx:toast("error", i18n.t("window.toast.open_dest_failed", "Could not open chat {destination}", { destination = destination }), if ok then i18n.t("window.toast.tern_no_dest", "Tern did not create a {destination}.", { destination = destination }) else tostring(pane))
 	end
 	return { handled = true }
 end)

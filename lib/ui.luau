@@ -1,6 +1,7 @@
 --!strict
 -- Small view builders shared by the panel, pickers and the project editor.
 -- Every class is styled by styles.css under the panel surface; `kfocus` is the keyboard focus ring.
+local i18n = require("./i18n")
 local ui = tern.ui
 local c = {}
 
@@ -99,7 +100,7 @@ function c.header(key: string, label: string, value: string?, button: any?, opts
 		table.insert(kids, ui.el("button", {
 			key = key .. ":toggle",
 			class = "tp-sec-btn",
-			title = (if o.collapsed then "Show " else "Hide ") .. label,
+			title = if o.collapsed then i18n.t("common.show_section", "Show {label}", { label = label }) else i18n.t("common.hide_section", "Hide {label}", { label = label }),
 			attrs = {["aria-expanded"] = if o.collapsed then "false" else "true"},
 			actions = {click = o.act},
 		}, {
