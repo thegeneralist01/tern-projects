@@ -504,6 +504,117 @@ fn project_folder_moves_preserve_chats_search_and_explicit_choices() {
 }
 
 #[test]
+fn rematch_project_chats_rescopes_without_losing_annotations() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let db = temp.path().join("index.sqlite");
+    let old = home.join("old");
+    let current = home.join("current");
+    let other = home.join("other");
+    for folder in [&old, &current, &other] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let mut sources = Vec::new();
+    for (name, folder, updated) in [
+        ("automatic", &old, 100), ("pinned", &old, 200),
+        ("manual", &old, 300), ("archived", &old, 400),
+        ("current", &current, 500),
+    ] {
+        let path = seed(&home, name, folder, updated);
+        let bytes = std::fs::read(&path).unwrap();
+        sources.push((path, bytes));
+    }
+    run(&db, &home, &["index"]);
+    let a = create(&db, &home, "Corrected", json!([old]));
+    let b = create(&db, &home, "Other", json!([old]));
+    for patch in [
+        json!({"uid":"omp:pinned","pinned":true}),
+        json!({"uid":"omp:archived","archived":true}),
+        json!({"uid":"omp:manual","assignment":{"mode":"project","project_id":a}}),
+    ] {
+        let mut request = patch;
+        request["op"] = json!("chat-update");
+        library(&db, &home, request);
+    }
+    for (id, folder) in [(&a, &current), (&b, &other)] {
+        library(&db, &home, json!({
+            "op":"project-save","id":id,"name":"Changed","icon":"folder","folders":[folder]
+        }));
+    }
+    let conn = rusqlite::Connection::open(temp.path().join("library.sqlite")).unwrap();
+    let created = conn.query_row("SELECT created_ms FROM projects WHERE id=?", [&a],
+        |r| r.get::<_, i64>(0)).unwrap();
+    let annotations = "SELECT json_group_array(json_array(uid,assignment,project_id,pinned_ms,archived_ms))
+        FROM (SELECT * FROM chat_state ORDER BY uid)";
+    let before: String = conn.query_row(annotations, [], |r| r.get(0)).unwrap();
+    library(&db, &home, json!({
+        "op":"project-rematch-chats","id":a,"expected_created_ms":created
+    }));
+    let snap = snapshot(&db, &home);
+    let mut actual = uids(&project(&snap, &a)["sessions"]);
+    actual.sort_unstable();
+    assert_eq!(actual, ["omp:current", "omp:manual"]);
+    assert_eq!(project(&snap, &a)["created_ms"], created);
+    let mut other_matches = uids(&project(&snap, &b)["sessions"]);
+    other_matches.sort_unstable();
+    assert_eq!(other_matches, ["omp:automatic", "omp:pinned"]);
+    assert_eq!(uids(&snap["pinned"]), ["omp:pinned"]);
+    assert_eq!(conn.query_row(annotations, [], |r| r.get::<_, String>(0)).unwrap(), before);
+
+    let cache = rusqlite::Connection::open(&db).unwrap();
+    cache.pragma_update(None, "user_version", 99).unwrap();
+    drop(cache);
+    run(&db, &home, &["index"]);
+    let reopened = snapshot(&db, &home);
+    let mut after_rebuild = uids(&project(&reopened, &a)["sessions"]);
+    after_rebuild.sort_unstable();
+    assert_eq!(after_rebuild, ["omp:current", "omp:manual"]);
+    for (path, bytes) in sources {
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn rematch_project_chats_refuses_stale_projects_and_rolls_back_failures() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let db = temp.path().join("index.sqlite");
+    let old = home.join("old");
+    let current = home.join("current");
+    for folder in [&old, &current] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    seed(&home, "one", &old, 100);
+    seed(&home, "two", &old, 200);
+    run(&db, &home, &["index"]);
+    let id = create(&db, &home, "Corrected", json!([old]));
+    library(&db, &home, json!({
+        "op":"project-save","id":id,"name":"Corrected","icon":"folder","folders":[current]
+    }));
+    let conn = rusqlite::Connection::open(temp.path().join("library.sqlite")).unwrap();
+    let created = conn.query_row("SELECT created_ms FROM projects WHERE id=?", [&id],
+        |r| r.get::<_, i64>(0)).unwrap();
+    fails(&db, &home, json!({
+        "op":"project-rematch-chats","id":id,"expected_created_ms":created - 1
+    }));
+    fails(&db, &home, json!({
+        "op":"project-rematch-chats","id":"999","expected_created_ms":created
+    }));
+    conn.execute_batch("CREATE TRIGGER reject_rematch BEFORE DELETE ON project_chats
+        WHEN (SELECT count(*) FROM project_chats WHERE project_id=OLD.project_id)=1
+        BEGIN SELECT RAISE(FAIL,'fixture rematch rejection'); END;").unwrap();
+    assert!(fails(&db, &home, json!({
+        "op":"project-rematch-chats","id":id,"expected_created_ms":created
+    })).contains("fixture rematch rejection"));
+    let snap = snapshot(&db, &home);
+    let mut actual = uids(&project(&snap, &id)["sessions"]);
+    actual.sort_unstable();
+    assert_eq!(actual, ["omp:one", "omp:two"]);
+    assert_eq!(conn.query_row("SELECT count(*) FROM project_chats WHERE project_id=?",
+        [&id], |r| r.get::<_, i64>(0)).unwrap(), 2);
+}
+
+#[test]
 fn legacy_library_migration_preserves_projects_annotations_and_settings() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");

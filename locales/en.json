@@ -203,6 +203,7 @@
     "folders_note_one": "New chats start in the primary folder. Chats from this folder, including subfolders, appear here.",
     "folders_note_many": "New chats start in the primary folder. Chats from these folders, including subfolders, appear here.",
     "folders_note_remote": " Remote folders open chats on their host over SSH.",
+    "retained_chats_note": " Previously matched chats stay until you choose Re-match project chats… from the project menu.",
     "add_folder_btn": "Add folder…",
     "add_remote_folder_btn": "Add remote folder…",
     "save_changes": "Save changes",
@@ -489,6 +490,7 @@
       "cancelled": "New chat cancelled"
     },
     "mutate": {
+      "rematching": "Re-matching…",
       "deleting": "Deleting…",
       "removing": "Removing…",
       "ignoring": "Ignoring…",
@@ -529,7 +531,12 @@
       "remove_body": "The project is removed from your sidebar. Chats and source folders will not be deleted. Chats you moved here go back to matching by folder.",
       "remove_btn": "Remove project",
       "removed": "Project removed",
-      "removed_body": "Chats and folders were not changed."
+      "removed_body": "Chats and folders were not changed.",
+      "rematch_title": "Re-match chats for “{name}”?",
+      "rematch_body": "Chats will match this project's current folders instead of keeping matches from earlier folders. Chats moved here manually stay. No chats or files are deleted, and pins, archive and unread state stay unchanged.",
+      "rematch_btn": "Re-match chats",
+      "rematched": "Chats re-matched",
+      "rematch_info": "Projects keep chats from folders you removed or replaced. Re-match project chats… makes chats match only the current folders. Manually moved chats, pins, archive and unread state stay, and nothing is deleted."
     },
     "remote": {
       "status_unavailable": "Remote hosts unavailable",
@@ -738,6 +745,7 @@
       "new_chat_anywhere": "New chat on a host or folder…",
       "open_chats": "Open chats…",
       "edit_project": "Edit project…",
+      "rematch_chats": "Re-match project chats…",
       "remove_project": "Remove project…",
       "save_as_project": "Save as project…",
       "ignore_source_folder": "Ignore source folder…",

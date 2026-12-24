@@ -158,6 +158,13 @@ function c.note(text: string, tone: string?): any
 	return ui.el("div", {class = "tp-note" .. (if tone then " " .. tone else ""), text = text})
 end
 
+-- A small inline info icon: its title is both hover tooltip and accessible name.
+function c.info(text: string, key: string?): any
+	return ui.el("span", {key = key, class = "tp-info", title = text, aria = text, role = "tern-projects.info"}, {
+		ui.node("icon", {name = "info"}),
+	})
+end
+
 function c.grow(): any
 	return ui.el("div", {class = "tp-grow"})
 end

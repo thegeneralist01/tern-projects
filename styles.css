@@ -397,6 +397,10 @@
 	.tp-label-h { font-size: 11.5px; color: var(--t3); }
 	.tp-form .sf-input[data-role="tern-projects.field-invalid"] { box-shadow: inset 0 0 0 1px var(--bad), 0 0 0 3px rgb(from var(--bad) r g b / 14%); }
 	.tp-note { font-size: 12px; line-height: 1.45; color: var(--t2); }
+	.tp-note-row { display: flex; align-items: flex-start; gap: 6px; }
+	.tp-note-row .tp-note { flex: 1 1 auto; min-width: 0; }
+	.tp-info { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; color: var(--t3); cursor: help; }
+	.tp-info:hover, .tp-info:focus { color: var(--t2); }
 	.tp-note.error { color: var(--bad); }
 	.tp-note.warning { color: var(--warn); }
 	.tp-note.muted { color: var(--t3); }

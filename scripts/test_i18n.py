@@ -565,6 +565,20 @@ check(s.confirm == rm_ref and rm_ref.focus == 2, "remove confirm identity and fo
 check(rm_ref.title == "移除 “Demo”？", "remove confirm title localized")
 check(find_button_by_id(rm_ref.buttons, "cancel").label == "取消" and find_button_by_id(rm_ref.buttons, "remove-confirm").label == "移除项目", "remove confirm buttons localized")
 
+-- Re-matching project chats keeps the same consent target when the locale changes.
+active_locale = "en"
+s.confirm = nil
+modules.panel.view(s, cx)
+modules.panel.event(s, {ev = "action", id = "main.rows." .. proj_key, act = "rematch-chats…"}, cx)
+local rematch_ref = s.confirm
+check(rematch_ref ~= nil, "re-match project chats confirmation opened")
+rematch_ref.focus = 2
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+check(s.confirm == rematch_ref and rematch_ref.focus == 2, "re-match confirmation and focus preserved")
+check(rematch_ref.title == "重新匹配“Demo”的对话？", "re-match confirmation title localized")
+check(find_button_by_id(rematch_ref.buttons, "cancel").label == "取消" and find_button_by_id(rematch_ref.buttons, "rematch-confirm").label == "重新匹配对话", "re-match confirmation buttons localized")
+
 -- 7e. Options menu title refreshes on locale switch
 active_locale = "en"
 s.confirm = nil

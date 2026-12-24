@@ -29,6 +29,10 @@ pub enum Request {
     ProjectRemove {
         id: String,
     },
+    ProjectRematchChats {
+        id: String,
+        expected_created_ms: i64,
+    },
     ChatUpdate {
         uid: String,
         pinned: Option<bool>,
@@ -459,6 +463,27 @@ impl Library {
             [project_id],
         )?;
         tx.execute("DELETE FROM projects WHERE id=?", [project_id])?;
+        tx.commit()?;
+        Ok(json!({"ok":true}))
+    }
+    pub fn rematch_project_chats(
+        &mut self,
+        project_id: &str,
+        expected_created_ms: i64,
+    ) -> Result<Value> {
+        let project_id = id(project_id)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let created: Option<i64> = tx
+            .query_row("SELECT created_ms FROM projects WHERE id=?", [project_id], |r| r.get(0))
+            .optional()?;
+        anyhow::ensure!(created.is_some(), "project no longer exists");
+        anyhow::ensure!(
+            created == Some(expected_created_ms),
+            "project changed; close this prompt and refresh before trying again"
+        );
+        tx.execute("DELETE FROM project_chats WHERE project_id=?", [project_id])?;
         tx.commit()?;
         Ok(json!({"ok":true}))
     }

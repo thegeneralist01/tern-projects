@@ -321,7 +321,7 @@ end
 local function mutate(s: any, payload: any, done: ((any) -> ())?, on_err: ((string) -> ())?)
 	if s.busy then return end
 	local conf, p = s.confirm, s.picker
-	local verb = if payload.op == "delete" then i18n.t("panel.mutate.deleting", "Deleting…") elseif payload.op == "project-remove" then i18n.t("panel.mutate.removing", "Removing…") elseif payload.op == "source-ignore" then i18n.t("panel.mutate.ignoring", "Ignoring…") elseif payload.op == "source-unignore" then i18n.t("panel.mutate.unignoring", "Unignoring…") elseif payload.assignment then i18n.t("panel.mutate.moving", "Moving…") elseif payload.archived == false then i18n.t("panel.mutate.restoring", "Restoring…") else i18n.t("common.saving", "Saving…")
+	local verb = if payload.op == "delete" then i18n.t("panel.mutate.deleting", "Deleting…") elseif payload.op == "project-remove" then i18n.t("panel.mutate.removing", "Removing…") elseif payload.op == "project-rematch-chats" then i18n.t("panel.mutate.rematching", "Re-matching…") elseif payload.op == "source-ignore" then i18n.t("panel.mutate.ignoring", "Ignoring…") elseif payload.op == "source-unignore" then i18n.t("panel.mutate.unignoring", "Unignoring…") elseif payload.assignment then i18n.t("panel.mutate.moving", "Moving…") elseif payload.archived == false then i18n.t("panel.mutate.restoring", "Restoring…") else i18n.t("common.saving", "Saving…")
 	s.busy = true; s.busy_label = verb
 	if conf then conf.error = nil end
 	if p then p.message = nil; p.busy_label = verb end
@@ -1887,7 +1887,7 @@ local function menu_entries(s: any, key: string): {string}
 	elseif row.kind == "pr" then
 		return {"open-pr", "copy-pr"}
 	elseif row.kind == "project" then
-		if s.view == "mine" then return {"new-chat", "new-chat-with…", "new-chat-anywhere", "-", "edit-project…", "remove-project…", "-", "panel-options"} end
+		if s.view == "mine" then return {"new-chat", "new-chat-with…", "new-chat-anywhere", "-", "edit-project…", "rematch-chats…", "remove-project…", "-", "panel-options"} end
 		if type(row.ref.host) == "string" and row.ref.host ~= "" then return {"new-chat", "new-chat-with…", "new-chat-anywhere", "-", "save-as-project…", "-", "panel-options"} end
 		local entries = {"new-chat", "new-chat-with…", "new-chat-anywhere", "-", "save-as-project…"}
 		-- Chats without a working directory group under an empty root; there is no folder to ignore.
@@ -1923,6 +1923,7 @@ local MENU_META: {[string]: any} = {
 	["new-chat-anywhere"] = {key = "panel.menu.new_chat_anywhere", label = "New chat on a host or folder…", icon = "server"},
 	["open-chats"] = {key = "panel.menu.open_chats", label = "Open chats…", icon = "activity", hint = if tern.runtime.os == "macos" then {"alt", "cmd", "o"} else {"ctrl", "alt", "o"}},
 	["edit-project…"] = {key = "panel.menu.edit_project", label = "Edit project…", icon = "sliders"},
+	["rematch-chats…"] = {key = "panel.menu.rematch_chats", label = "Re-match project chats…", icon = "redo"},
 	["remove-project…"] = {key = "panel.menu.remove_project", label = "Remove project…", icon = "trash", tone = "error"},
 	["save-as-project…"] = {key = "panel.menu.save_as_project", label = "Save as project…", icon = "folder-plus"},
 	["ignore-source-folder…"] = {key = "panel.menu.ignore_source_folder", label = "Ignore source folder…", icon = "slash-circle"},
@@ -1981,6 +1982,11 @@ local function confirm_remove(s: any, p: any)
 	s.confirm = {kind = "remove", project = p, title = i18n.t("panel.project.remove_title", "Remove “{name}”?", { name = project_name(p) }), body = {
 		c.note(i18n.t("panel.project.remove_body", "The project is removed from your sidebar. Chats and source folders will not be deleted. Chats you moved here go back to matching by folder.")),
 	}, buttons = {{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "remove-confirm", label = i18n.t("panel.project.remove_btn", "Remove project"), variant = "danger"}}, focus = 1}
+end
+local function confirm_rematch_chats(s: any, p: any)
+	cancel_flow(s)
+	s.confirm = {kind = "rematch-chats", project = p, buttons = {}, focus = 1}
+	builders.refresh_confirm_locale(s, s.confirm)
 end
 function builders.ignore_confirm_body(path: string): {any}
 	return {
@@ -2526,6 +2532,15 @@ local function confirm_action(s: any, id: string)
 			toast(s, "success", i18n.t("panel.project.removed", "Project removed"), i18n.t("panel.project.removed_body", "Chats and folders were not changed."))
 			if s.project_id == pid then s.project_id = nil; s.project_label = nil; s.search_cwd = nil; s.offset = 0 end
 		end) end
+	elseif id == "rematch-confirm" and conf.project then
+		mutate(s, {
+			op = "project-rematch-chats",
+			id = tostring(conf.project.id),
+			expected_created_ms = conf.project.created_ms,
+		}, function()
+			if s.confirm == conf then s.confirm = nil end
+			toast(s, "success", i18n.t("panel.project.rematched", "Chats re-matched"))
+		end)
 	elseif id == "ignore-confirm" then
 		local path = conf.data.path
 		if path ~= "" then mutate(s, {op = "source-ignore", path = path}, function()
@@ -2600,6 +2615,7 @@ local function row_action(s: any, act: string, key: string)
 			open_editor(s, {name = project_name(p), folders = {p.root}})
 		end
 	elseif act == "ignore-source-folder…" and s.view == "discovered" and (p.root or "") ~= "" then confirm_ignore(s, p)
+	elseif act == "rematch-chats…" and s.view == "mine" then confirm_rematch_chats(s, p)
 	elseif act == "remove-project…" then confirm_remove(s, p) end
 end
 action = function(s: any, act: string, value: string?)
@@ -3614,6 +3630,13 @@ function builders.refresh_confirm_locale(s: any, conf: any)
 		conf.title = i18n.t("panel.project.remove_title", "Remove “{name}”?", { name = project_name(conf.project) })
 		conf.body = {c.note(i18n.t("panel.project.remove_body", "The project is removed from your sidebar. Chats and source folders will not be deleted. Chats you moved here go back to matching by folder."))}
 		apply_btns({{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "remove-confirm", label = i18n.t("panel.project.remove_btn", "Remove project"), variant = "danger"}})
+	elseif conf.kind == "rematch-chats" and conf.project then
+		conf.title = i18n.t("panel.project.rematch_title", "Re-match chats for “{name}”?", { name = project_name(conf.project) })
+		conf.body = {ui.el("div", {class = "tp-note-row"}, {
+			ui.el("div", {class = "tp-note", text = i18n.t("panel.project.rematch_body", "Chats will match this project's current folders instead of keeping matches from earlier folders. Chats moved here manually stay. No chats or files are deleted, and pins, archive and unread state stay unchanged.")}),
+			c.info(i18n.t("panel.project.rematch_info", "Projects keep chats from folders you removed or replaced. Re-match project chats… makes chats match only the current folders. Manually moved chats, pins, archive and unread state stay, and nothing is deleted.")),
+		})}
+		apply_btns({{id = "cancel", label = i18n.t("common.cancel", "Cancel")}, {id = "rematch-confirm", label = i18n.t("panel.project.rematch_btn", "Re-match chats"), variant = "primary"}})
 	elseif conf.kind == "ignore" and conf.data then
 		conf.title = i18n.t("panel.ignored.confirm_title", "Ignore source folder?")
 		conf.body = builders.ignore_confirm_body(conf.data.path or "")
