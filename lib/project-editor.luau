@@ -218,8 +218,15 @@ function editor.view(d: any, busy: boolean): any
 	if #d.folders > 0 then
 		local note = if #d.folders == 1 then i18n.t("editor.folders_note_one", "New chats start in the primary folder. Chats from this folder, including subfolders, appear here.") else i18n.t("editor.folders_note_many", "New chats start in the primary folder. Chats from these folders, including subfolders, appear here.")
 		if remote_count > 0 then note ..= i18n.t("editor.folders_note_remote", " Remote folders open chats on their host over SSH.") end
-		if d.id then note ..= i18n.t("editor.retained_chats_note", " Previously matched chats stay until you choose Reset folder matches… from the project menu.") end
-		table.insert(body, c.note(note))
+		if d.id then
+			note ..= i18n.t("editor.retained_chats_note", " Previously matched chats stay until you choose Re-match project chats… from the project menu.")
+			table.insert(body, ui.el("div", {class = "tp-note-row"}, {
+				ui.el("div", {class = "tp-note", text = note}),
+				c.info(i18n.t("panel.project.rematch_info", "Projects keep chats from folders you removed or replaced. Re-match project chats… makes chats match only the current folders. Manually moved chats, pins, archive and unread state stay, and nothing is deleted.")),
+			}))
+		else
+			table.insert(body, c.note(note))
+		end
 	end
 	table.insert(body, ui.el("div", {class = "tp-row"}, {
 		c.button(i18n.t("editor.add_folder_btn", "Add folder…"), act("add-folder"), {icon = "plus", size = "sm", focused = f == "add-folder", disabled = busy}),

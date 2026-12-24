@@ -5,7 +5,7 @@
 ## Unreleased
 
 ### Added
-- Projects offer Reset folder matches to undo chats retained from an earlier source folder without deleting chats or changing manual assignments, pins, archive state, or unread state.
+- Projects offer Re-match project chats to undo chats retained from an earlier source folder without deleting chats or changing manual assignments, pins, archive state, or unread state.
 
 ## [0.2.29] — 2026-12-24
 

@@ -29,7 +29,7 @@ pub enum Request {
     ProjectRemove {
         id: String,
     },
-    ProjectResetMatches {
+    ProjectRematchChats {
         id: String,
         expected_created_ms: i64,
     },
@@ -466,7 +466,7 @@ impl Library {
         tx.commit()?;
         Ok(json!({"ok":true}))
     }
-    pub fn reset_project_matches(
+    pub fn rematch_project_chats(
         &mut self,
         project_id: &str,
         expected_created_ms: i64,

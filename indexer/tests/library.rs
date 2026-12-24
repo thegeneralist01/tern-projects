@@ -504,7 +504,7 @@ fn project_folder_moves_preserve_chats_search_and_explicit_choices() {
 }
 
 #[test]
-fn reset_project_matches_rescopes_without_losing_annotations() {
+fn rematch_project_chats_rescopes_without_losing_annotations() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
     let db = temp.path().join("index.sqlite");
@@ -548,7 +548,7 @@ fn reset_project_matches_rescopes_without_losing_annotations() {
         FROM (SELECT * FROM chat_state ORDER BY uid)";
     let before: String = conn.query_row(annotations, [], |r| r.get(0)).unwrap();
     library(&db, &home, json!({
-        "op":"project-reset-matches","id":a,"expected_created_ms":created
+        "op":"project-rematch-chats","id":a,"expected_created_ms":created
     }));
     let snap = snapshot(&db, &home);
     let mut actual = uids(&project(&snap, &a)["sessions"]);
@@ -575,7 +575,7 @@ fn reset_project_matches_rescopes_without_losing_annotations() {
 }
 
 #[test]
-fn reset_project_matches_refuses_stale_projects_and_rolls_back_failures() {
+fn rematch_project_chats_refuses_stale_projects_and_rolls_back_failures() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
     let db = temp.path().join("index.sqlite");
@@ -595,17 +595,17 @@ fn reset_project_matches_refuses_stale_projects_and_rolls_back_failures() {
     let created = conn.query_row("SELECT created_ms FROM projects WHERE id=?", [&id],
         |r| r.get::<_, i64>(0)).unwrap();
     fails(&db, &home, json!({
-        "op":"project-reset-matches","id":id,"expected_created_ms":created - 1
+        "op":"project-rematch-chats","id":id,"expected_created_ms":created - 1
     }));
     fails(&db, &home, json!({
-        "op":"project-reset-matches","id":"999","expected_created_ms":created
+        "op":"project-rematch-chats","id":"999","expected_created_ms":created
     }));
-    conn.execute_batch("CREATE TRIGGER reject_reset BEFORE DELETE ON project_chats
+    conn.execute_batch("CREATE TRIGGER reject_rematch BEFORE DELETE ON project_chats
         WHEN (SELECT count(*) FROM project_chats WHERE project_id=OLD.project_id)=1
-        BEGIN SELECT RAISE(FAIL,'fixture reset rejection'); END;").unwrap();
+        BEGIN SELECT RAISE(FAIL,'fixture rematch rejection'); END;").unwrap();
     assert!(fails(&db, &home, json!({
-        "op":"project-reset-matches","id":id,"expected_created_ms":created
-    })).contains("fixture reset rejection"));
+        "op":"project-rematch-chats","id":id,"expected_created_ms":created
+    })).contains("fixture rematch rejection"));
     let snap = snapshot(&db, &home);
     let mut actual = uids(&project(&snap, &id)["sessions"]);
     actual.sort_unstable();

@@ -351,8 +351,8 @@ fn run_library(db_path: &Path, home: &Path) -> Result<serde_json::Value> {
             sessions::saved_project(db_path, &home_str, saved["project"]["id"].as_str().context("missing saved project ID")?)
         }
         Request::ProjectRemove { id } => library::Library::open(db_path)?.remove_project(&id),
-        Request::ProjectResetMatches { id, expected_created_ms } => {
-            library::Library::open(db_path)?.reset_project_matches(&id, expected_created_ms)
+        Request::ProjectRematchChats { id, expected_created_ms } => {
+            library::Library::open(db_path)?.rematch_project_chats(&id, expected_created_ms)
         }
         Request::ChatUpdate { uid, pinned, archived, unread, assignment } => {
             library::Library::open(db_path)?.update_chat(&uid, pinned, archived, unread, assignment)
