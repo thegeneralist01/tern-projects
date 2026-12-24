@@ -239,6 +239,7 @@ Thanks to everyone who has contributed to tern-projects.
 <a href="https://github.com/NikolaiUgelvik"><img src="docs/contributors/NikolaiUgelvik.png" width="48" height="48" alt="@NikolaiUgelvik" title="@NikolaiUgelvik"></a>
 <a href="https://github.com/zeroxsama"><img src="docs/contributors/zeroxsama.png" width="48" height="48" alt="@zeroxsama" title="@zeroxsama"></a>
 <a href="https://github.com/TodoSomeThingM"><img src="docs/contributors/TodoSomeThingM.png" width="48" height="48" alt="@TodoSomeThingM" title="@TodoSomeThingM"></a>
+<a href="https://github.com/TurabiOzturk"><img src="docs/contributors/TurabiOzturk.png" width="48" height="48" alt="@TurabiOzturk" title="@TurabiOzturk"></a>
 </p>
 
 ---
