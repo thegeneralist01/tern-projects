@@ -2,10 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
-## Unreleased
+## [0.2.30] — 2026-12-24
 
 ### Added
-- Projects offer Re-match project chats to undo chats retained from an earlier source folder without deleting chats or changing manual assignments, pins, archive state, or unread state.
+- **Re-match project chats**: curated projects now offer **Re-match project chats…** in their context and keyboard menus, with an info icon in the project editor and confirmation explaining retention and re-matching. Changing a project's source folders keeps previously matched chats by default; re-matching clears only that project's retained matches after checking its creation identity, so chats match the project's current folders again. Chats moved here manually stay; pins, archive and unread state, other annotations, and source transcripts are unchanged.
+- Thanks to [@TurabiOzturk](https://github.com/TurabiOzturk) for [PR #29](https://github.com/thegeneralist01/tern-projects/pull/29).
 
 ## [0.2.29] — 2026-12-24
 
