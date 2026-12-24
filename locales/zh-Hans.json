@@ -49,6 +49,7 @@
     "waiting_input": "等待输入",
     "waiting_input_long": "等待输入",
     "done": "已完成",
+    "unread": "未读",
     "failed": "失败",
     "idle": "空闲",
     "exited": "已退出",
@@ -725,6 +726,8 @@
     },
     "menu": {
       "resume": "恢复对话",
+      "mark_unread": "标记为未读",
+      "mark_read": "标记为已读",
       "preview": "预览对话",
       "copy_resume_command": "复制恢复命令",
       "copy_chat_id": "复制对话 ID",

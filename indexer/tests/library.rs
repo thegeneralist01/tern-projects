@@ -110,6 +110,40 @@ fn uids(value: &Value) -> Vec<&str> {
 }
 
 #[test]
+fn unread_chat_flags_survive_rebuild_and_clear_independently() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let db = temp.path().join("index.sqlite");
+    std::fs::create_dir_all(&home).unwrap();
+    let source = seed(&home, "unread", &home, 100);
+    seed(&home, "other", &home, 200);
+    let original = std::fs::read(&source).unwrap();
+    run(&db, &home, &["index"]);
+    let initial = snapshot(&db, &home);
+    assert!(initial["recent"].as_array().unwrap().iter().all(|chat| chat["unread"] == false));
+    library(&db, &home, json!({"op":"chat-update","uid":"omp:unread","pinned":true}));
+    // Recreate the shipping v3 schema with an existing annotation before upgrading.
+    let conn = rusqlite::Connection::open(temp.path().join("library.sqlite")).unwrap();
+    conn.execute_batch("ALTER TABLE chat_state DROP COLUMN unread_ms; PRAGMA user_version=3;").unwrap();
+    library(&db, &home, json!({"op":"chat-update","uid":"omp:unread","unread":true}));
+    assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+    drop(conn);
+    let marked = run(&db, &home, &["query", "--q", "needle"]);
+    let chats = marked["sessions"].as_array().unwrap();
+    assert_eq!(chats.iter().find(|chat| chat["uid"] == "omp:unread").unwrap()["unread"], true);
+    assert_eq!(chats.iter().find(|chat| chat["uid"] == "omp:other").unwrap()["unread"], false);
+    std::fs::remove_file(&db).unwrap();
+    run(&db, &home, &["index"]);
+    assert_eq!(snapshot(&db, &home)["pinned"][0]["unread"], true);
+    library(&db, &home, json!({"op":"chat-update","uid":"omp:unread","unread":false}));
+    let read = snapshot(&db, &home);
+    assert_eq!(read["pinned"][0]["uid"], "omp:unread");
+    assert_eq!(read["pinned"][0]["pinned"], true);
+    assert_eq!(read["pinned"][0]["unread"], false);
+    assert_eq!(std::fs::read(source).unwrap(), original);
+}
+
+#[test]
 fn membership_overrides_pins_archive_and_rebuild_are_consistent() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
@@ -773,7 +807,7 @@ fn source_ignores_hide_everywhere_and_survive_migration_rebuild_and_unignore() {
         conn.execute("INSERT INTO project_folders VALUES(?,0,?)", rusqlite::params![id, path(folder)]).unwrap();
     }
     let before = snapshot(&db, &home);
-    assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+    assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
     assert_eq!(before["ignored_sources"], json!([]));
     assert_eq!(before["settings"]["icon_style"], "monochrome");
     assert_eq!(uids(&before["pinned"]), ["omp:sub"]);

@@ -7,6 +7,12 @@
 ### Added
 - Projects offer Reset folder matches to undo chats retained from an earlier source folder without deleting chats or changing manual assignments, pins, archive state, or unread state.
 
+## [0.2.29] — 2026-12-24
+
+### Added
+- **Unread chats**: right-click a chat → **Mark as unread** to keep it marked unread. Indexed chats retain the flag across refreshes and reindexing, with **Mark as read** or opening, resuming, or previewing to clear it. Open chat panes reuse the existing unseen-result indicator and acknowledge when their tab is focused.
+- Thanks to [@TurabiOzturk](https://github.com/TurabiOzturk) for [PR #28](https://github.com/thegeneralist01/tern-projects/pull/28).
+
 ## [0.2.28] — 2026-12-23
 
 ### Added

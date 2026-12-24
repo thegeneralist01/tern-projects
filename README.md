@@ -121,6 +121,7 @@ Standalone agent apps such as **T3 Code** give one agent a polished home in one 
 - 📌 **Global Pins & Recents** — Keep critical threads pinned to the top of your sidebar. Recents keeps your 15 most recent chats one click away; by default it shows **This folder** — chats started in the panel's folder (the same matching as Search's Worktree scope) — and **All** switches to every folder. The choice is remembered.
 - 📂 **Follows Your Terminal** — The panel's folder (used by **New chat**, Recents' **This folder** and Search's **Worktree** / **Repository**) follows the terminal or agent you last focused in the same tab, like Tern's Files pane: `cd` there, or click another terminal, and the panel updates without reopening. Open dialogs and the current page stay; **Refresh** reads the folder again.
 - **New chat & Resume placement** — Under **Projects Settings**, choose **New tab** (default), **Split right**, **Split down**, or **New window** (local desktop only) independently for new chats and resumed chats. Chats that use an external app still open there.
+- **Unread chats** — Right-click a chat → **Mark as unread** to keep it visible as unread. Indexed chats retain the flag across refreshes and reindexing; open, resume, preview, or **Mark as read** to acknowledge them. Open chat panes use the existing unseen-result indicator and acknowledge when their tab is focused.
 - **Correct a project's folder matches** — Changing source folders keeps previously matched chats by default. Right-click the project → **Reset folder matches…** to match its current folders instead. Chats moved here manually stay; transcripts, pins, archive state, and unread state are unchanged.
 - 🗄️ **Local Archiving & Safe Deletion** — Archive threads to hide them without losing data, or permanently delete sessions via verified native CLI calls with previews and revalidation.
 - 🧰 **Workspaces (optional)** — Install [OVNFS](https://github.com/stencil-hq/ovnfs) to add a **Workspaces** tab for disposable checkouts grouped by your Projects folders, with source-change previews, apply, fork, and guarded removal.
@@ -239,6 +240,7 @@ Thanks to everyone who has contributed to tern-projects.
 <a href="https://github.com/NikolaiUgelvik"><img src="docs/contributors/NikolaiUgelvik.png" width="48" height="48" alt="@NikolaiUgelvik" title="@NikolaiUgelvik"></a>
 <a href="https://github.com/zeroxsama"><img src="docs/contributors/zeroxsama.png" width="48" height="48" alt="@zeroxsama" title="@zeroxsama"></a>
 <a href="https://github.com/TodoSomeThingM"><img src="docs/contributors/TodoSomeThingM.png" width="48" height="48" alt="@TodoSomeThingM" title="@TodoSomeThingM"></a>
+<a href="https://github.com/TurabiOzturk"><img src="docs/contributors/TurabiOzturk.png" width="48" height="48" alt="@TurabiOzturk" title="@TurabiOzturk"></a>
 </p>
 
 ---

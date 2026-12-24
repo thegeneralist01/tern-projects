@@ -81,6 +81,7 @@ fn rows(conn: &Connection, sql: &str, values: &[SqlValue], home: &str) -> Result
                 snippet: r.get(14)?,
                 pinned: r.get::<_, Option<i64>>(15)?.is_some(),
                 archived: r.get::<_, Option<i64>>(16)?.is_some(),
+                unread: r.get::<_, Option<i64>>(20)?.is_some(),
                 assignment: Assignment {
                     mode: r.get(17)?,
                     project_id: assigned.map(|i| i.to_string()),
@@ -91,7 +92,7 @@ fn rows(conn: &Connection, sql: &str, values: &[SqlValue], home: &str) -> Result
     Ok(rows)
 }
 fn select(snippet: &str) -> String {
-    format!("SELECT {COLUMNS},{snippet},cs.pinned_ms,cs.archived_ms,COALESCE(cs.assignment,'automatic'),cs.project_id,s.host FROM sessions s")
+    format!("SELECT {COLUMNS},{snippet},cs.pinned_ms,cs.archived_ms,COALESCE(cs.assignment,'automatic'),cs.project_id,s.host,cs.unread_ms FROM sessions s")
 }
 fn page(limit: i64, offset: i64) -> Result<()> {
     anyhow::ensure!(

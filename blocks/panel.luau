@@ -784,6 +784,11 @@ local function resume_command(s: any, chat: any): string?
 	end
 	return command
 end
+local function acknowledge_chat(s: any, chat: any)
+	if chat.unread then
+		mutate(s, {op = "chat-update", uid = chat.uid, unread = false}, function() chat.unread = false end)
+	end
+end
 local function resume(s: any, chat: any)
 	local r = chat.resume
 	if not r then return end
@@ -793,16 +798,19 @@ local function resume(s: any, chat: any)
 		if type(r.ssh) == "string" and r.ssh ~= "" then
 			local home = tern.getenv("HOME") or ""
 			open_chat(s, home, r.ssh, false)
+			acknowledge_chat(s, chat)
 		else
 			toast(s, "error", i18n.t("panel.resume.remote_failed", "Couldn't resume remote chat"), i18n.t("panel.resume.remote_missing", "The host or resume command is missing."))
 		end
 	elseif r.kind == "spawn" then
 		(tern :: any).process.run(r.argv or {}, {timeout_ms = 10000}, function(result: any)
 			if not live(s) then return end
-			if result.status ~= 0 then toast(s, "error", i18n.t("panel.resume.failed", "Couldn't resume chat"), if result.stderr ~= "" then result.stderr else result.stdout) end
+			if result.status ~= 0 then toast(s, "error", i18n.t("panel.resume.failed", "Couldn't resume chat"), if result.stderr ~= "" then result.stderr else result.stdout)
+			else acknowledge_chat(s, chat) end
 		end)
 	elseif r.command and r.command ~= "" then
 		open_chat(s, chat.cwd or "", resume_command(s, chat) or r.command, true)
+		acknowledge_chat(s, chat)
 	end
 end
 -- A live agent pane already showing this chat (same folder and title).
@@ -829,6 +837,7 @@ local function open_chat_row(s: any, chat: any)
 	local pane = live_pane_for(s, chat)
 	if pane ~= nil then
 		s.cx:open("tern-projects://focus?pane=" .. tostring(pane))
+		acknowledge_chat(s, chat)
 		return
 	end
 	resume(s, chat)
@@ -873,6 +882,7 @@ local function fetch_preview(s: any)
 			p.data = if ok then data else nil
 			p.error = if ok then nil else (err or i18n.t("panel.preview.no_transcript", "The backend returned no transcript."))
 			p.hint = nil
+			if ok then acknowledge_chat(s, chat) end
 			s.cx:render()
 		end
 		if s.preview and s.preview.pending then fetch_preview(s) end
@@ -1866,14 +1876,14 @@ local function menu_entries(s: any, key: string): {string}
 	if not row then return {} end
 	if row.kind == "session" then
 		local remote = type(row.ref.host) == "string" and row.ref.host ~= ""
-		local ids = {"resume", "copy-resume-command", "copy-chat-id", "-", if row.ref.pinned then "unpin" else "pin", "move-to-project…", if row.ref.archived then "restore" else "archive", "-", if s.mode == "search" then "search-options" else "panel-options"}
+		local ids = {"resume", if row.ref.unread then "mark-read" else "mark-unread", "copy-resume-command", "copy-chat-id", "-", if row.ref.pinned then "unpin" else "pin", "move-to-project…", if row.ref.archived then "restore" else "archive", "-", if s.mode == "search" then "search-options" else "panel-options"}
 		-- Remote stores and Antigravity history are read-only.
 		if not remote and row.ref.agent ~= "agy" then table.insert(ids, "-"); table.insert(ids, "delete-permanently…") end
 		if previewable(row.ref) then table.insert(ids, 2, "preview") end
 		if sv.pr_for_chat(s.prs, row.ref) then table.insert(ids, 2, "open-pr") end
 		return ids
 	elseif row.kind == "live" then
-		return {"live-focus", "live-copy-cwd"}
+		return {"live-focus", "mark-unread", "live-copy-cwd"}
 	elseif row.kind == "pr" then
 		return {"open-pr", "copy-pr"}
 	elseif row.kind == "project" then
@@ -1895,6 +1905,8 @@ local function menu_ids(s: any, key: string): {string}
 end
 local MENU_META: {[string]: any} = {
 	["resume"] = {key = "panel.menu.resume", label = "Resume", icon = "play", hint = {"enter"}},
+	["mark-unread"] = {key = "panel.menu.mark_unread", label = "Mark as unread", icon = "eye"},
+	["mark-read"] = {key = "panel.menu.mark_read", label = "Mark as read", icon = "check"},
 	["preview"] = {key = "panel.menu.preview", label = "Preview", icon = "eye"},
 	["copy-resume-command"] = {key = "panel.menu.copy_resume_command", label = "Copy resume command", icon = "copy", hint = {"ctrl", "y"}},
 	["copy-chat-id"] = {key = "panel.menu.copy_chat_id", label = "Copy chat ID", icon = "hash"},
@@ -2556,6 +2568,8 @@ local function chat_action(s: any, act: string, chat: any)
 	elseif act == "preview" then toggle_preview(s, chat)
 	elseif act == "copy-resume-command" then copy(s, chat.resume and chat.resume.command or "", i18n.t("panel.resume.what_resume_command", "resume command"))
 	elseif act == "copy-chat-id" then copy(s, chat.id or chat.uid, i18n.t("panel.resume.what_chat_id", "chat ID"))
+	elseif act == "mark-unread" or act == "mark-read" then
+		mutate(s, {op = "chat-update", uid = chat.uid, unread = act == "mark-unread"})
 	elseif act == "pin" or act == "unpin" then
 		mutate(s, {op = "chat-update", uid = chat.uid, pinned = act == "pin"}, function() toast(s, "success", if act == "pin" then i18n.t("panel.pin.pinned", "Pinned") else i18n.t("panel.pin.unpinned", "Unpinned")) end)
 	elseif act == "archive" or act == "restore" then
@@ -2580,6 +2594,7 @@ local function row_action(s: any, act: string, key: string)
 	end
 	if row.kind == "live" then
 		if act == "live-focus" then action(s, "focus-live", tostring(row.ref.pane))
+		elseif act == "mark-unread" then s.cx:open("tern-projects://unread?pane=" .. tostring(row.ref.pane))
 		elseif act == "live-copy-cwd" then copy(s, row.ref.cwd or "", i18n.t("panel.resume.what_folder", "folder")) end
 		return
 	end
@@ -2996,6 +3011,11 @@ local function list_view(s: any): any
 				props.tone = fmt.agent_tone(r.agent, s.settings.icon_style)
 				props.label = r.title or r.uid
 				props.value = if r.pinned then {ui.span("\u{f08d} ", "icon"), ui.span(fmt.age(r.updated_ms or 0), "muted")} else fmt.age(r.updated_ms or 0)
+				if r.unread then
+					local label = ui.span(i18n.t("state.unread", "Unread") .. " · ", "accent strong")
+					if type(props.value) == "table" then table.insert(props.value, 1, label)
+					else props.value = {label, ui.span(props.value, "muted")} end
+				end
 				local pr = sv.pr_for_chat(s.prs, r)
 				local host = if type(r.host) == "string" then r.host else ""
 				props.title = fmt.agent_label(r.agent or "") .. " · " .. fmt.path(r.cwd or "") .. (if host ~= "" then " · @" .. host else "") .. (if pr then " · PR #" .. tostring(pr.number) .. " " .. (pr.title or "") else "") .. (if r.pinned then i18n.t("panel.rows.pinned_suffix", " · Pinned") else "")
@@ -3034,7 +3054,7 @@ local function list_view(s: any): any
 				-- Open chat rows stay colorful by harness (or a stable palette) even in monochrome icon mode.
 				props.tone = if agent then fmt.agent_tone(agent, "color") or fallback_tone else fallback_tone
 				local name = if type(r.title) == "string" and r.title ~= "" then r.title else fmt.basename(r.cwd or i18n.t("agent.fallback", "Agent"))
-				props.label = name
+				props.label = if r.unread then {ui.span(name, "strong")} else name
 				local status = ui.span(st.text, st.tone .. " mono")
 				if r.state == "working" then status.fx = "shimmer" end
 				props.value = {status}

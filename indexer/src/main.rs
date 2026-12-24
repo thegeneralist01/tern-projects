@@ -354,8 +354,8 @@ fn run_library(db_path: &Path, home: &Path) -> Result<serde_json::Value> {
         Request::ProjectResetMatches { id, expected_created_ms } => {
             library::Library::open(db_path)?.reset_project_matches(&id, expected_created_ms)
         }
-        Request::ChatUpdate { uid, pinned, archived, assignment } => {
-            library::Library::open(db_path)?.update_chat(&uid, pinned, archived, assignment)
+        Request::ChatUpdate { uid, pinned, archived, unread, assignment } => {
+            library::Library::open(db_path)?.update_chat(&uid, pinned, archived, unread, assignment)
         }
         Request::Archived { limit, offset } => sessions::archived(db_path, &home_str, limit, offset),
         Request::SettingsUpdate { default_harness, icon_style, custom_commands } => {

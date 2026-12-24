@@ -50,8 +50,8 @@ local function snapshot(cx: any): {any}
 	for _, chat in open_chats.list(cx) do
 		local pane = chat.pane
 		local state = chat.state or "idle"
+		local mark = marks[pane]
 		if state ~= "working" and state ~= "waiting_input" then
-			local mark = marks[pane]
 			if mark then state = mark.state end
 		end
 		local key = pane_key(cx, pane)
@@ -74,6 +74,7 @@ local function snapshot(cx: any): {any}
 			cwd = chat.cwd or "",
 			state = state,
 			since = at,
+			unread = mark ~= nil,
 			title = chat.title or "",
 			tab = chat.tab,
 			session = chat.session,
@@ -100,7 +101,7 @@ local function snapshot(cx: any): {any}
 		end
 	end
 	table.sort(rows, function(a, b)
-		local rank = { working = 0, waiting_input = 1, failed = 2, done = 3, idle = 4, exited = 5 }
+		local rank = { working = 0, waiting_input = 1, failed = 2, done = 3, unread = 3, idle = 4, exited = 5 }
 		local ra, rb = rank[a.state] or 9, rank[b.state] or 9
 		if ra ~= rb then return ra < rb end
 		if a.order and b.order and a.order ~= b.order then return a.order < b.order end
@@ -233,6 +234,17 @@ function M.start()
 		if not origin or origin.block ~= KIND then return nil end
 		if string.match(link.url, "^tern%-projects://live%?") then
 			cx.session:event(link.pane, {ev = "action", id = "main", act = "live-agents", value = tern.json.encode({agents = snapshot(cx)})})
+			return {handled = true}
+		end
+		local unread = tonumber(string.match(link.url, "^tern%-projects://unread%?pane=(%d+)$") or "")
+		if unread then
+			for _, chat in open_chats.list(cx) do
+				if chat.pane == unread then
+					marks[unread] = {pane = unread, state = if chat.state == "failed" then "failed" else "unread", at = os.time(), tab = chat.tab}
+					publish(cx)
+					break
+				end
+			end
 			return {handled = true}
 		end
 		local pane = tonumber(string.match(link.url, "^tern%-projects://focus%?pane=(%d+)$") or "")

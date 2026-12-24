@@ -49,6 +49,7 @@
     "waiting_input": "Needs you",
     "waiting_input_long": "Waiting for you",
     "done": "Done",
+    "unread": "Unread",
     "failed": "Failed",
     "idle": "Idle",
     "exited": "Exited",
@@ -725,6 +726,8 @@
     },
     "menu": {
       "resume": "Resume",
+      "mark_unread": "Mark as unread",
+      "mark_read": "Mark as read",
       "preview": "Preview",
       "copy_resume_command": "Copy resume command",
       "copy_chat_id": "Copy chat ID",
