@@ -84,6 +84,7 @@ pub struct SessionJson {
     pub resume: serde_json::Value,
     pub pinned: bool,
     pub archived: bool,
+    pub unread: bool,
     pub assignment: Assignment,
 }
 

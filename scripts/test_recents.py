@@ -39,7 +39,7 @@ tern = {
 }
 local global_recent = {{uid = "all-1", title = "All one"}, {uid = "all-2", title = "All two"}}
 local scoped_recent = {{uid = "repo-1", title = "Repo one"}}
-local projects, snapshot_error = {}, nil
+local projects, snapshot_error, mutation_error = {}, nil, nil
 local snapshot_settings = {}
 local calls, pending = {}, {}
 local modules = {picker = {}, resume = {}, updates = {get = function() return {} end, subscribe = function() return function() end end}}
@@ -63,6 +63,12 @@ local function answer(job)
     if p.op == "snapshot" then
         if snapshot_error then job.cb(nil, snapshot_error); return end
         job.cb({projects = projects, settings = snapshot_settings, pinned = {}, recent = if p.recent_cwd then table.clone(scoped_recent) else table.clone(global_recent)}, nil)
+    elseif p.op == "chat-update" then
+        if mutation_error then job.cb(nil, mutation_error); return end
+        for _, chat in global_recent do
+            if chat.uid == p.uid and p.unread ~= nil then chat.unread = p.unread end
+        end
+        job.cb({ok = true}, nil)
     elseif p.op == "harnesses" then
         job.cb({harnesses = {
             {id = "omp", label = "OMP", installed = true},
@@ -259,6 +265,32 @@ action(omp_panel, "reload"); flush()
 omp_panel.sel = "recent:omp-1"
 action(omp_panel, "resume"); flush()
 check(launched[#launched].command == "omp --resume '/tmp/omp.jsonl'", "built-in OMP default keeps the plain resume command")
+-- Read state is a chat action, not a side effect of selection or refreshing.
+table.insert(global_recent, {uid = "omp-2", title = "Second OMP chat", agent = "omp", cwd = "/tmp/recents/repo", resume = {kind = "tab", command = "omp --resume '/tmp/other.jsonl'"}})
+action(omp_panel, "reload"); flush()
+omp_panel.sel = "recent:omp-1"
+action(omp_panel, "mark-unread", "recent:omp-2"); flush()
+check(omp_panel.rows["recent:omp-2"].ref.unread == true, "Mark as unread acts on the context-menu chat, not the selection")
+check(omp_panel.rows["recent:omp-1"].ref.unread ~= true, "marking a chat does not affect another chat")
+action(omp_panel, "reload"); flush()
+check(omp_panel.rows["recent:omp-2"].ref.unread == true, "refresh does not acknowledge an unread chat")
+table.clear(launched)
+action(omp_panel, "resume", "recent:omp-2"); flush()
+check(omp_panel.rows["recent:omp-2"].ref.unread == false, "opening an unread chat acknowledges it")
+check(#launched == 1 and launched[1].command == "omp --resume '/tmp/other.jsonl'" and launched[1].placement == "tab", "acknowledging keeps Resume intact")
+action(omp_panel, "mark-unread", "recent:omp-2"); flush()
+action(omp_panel, "mark-read", "recent:omp-2"); flush()
+check(omp_panel.rows["recent:omp-2"].ref.unread == false, "Mark as read clears the flag")
+mutation_error = "library is read-only"
+action(omp_panel, "mark-unread", "recent:omp-2"); flush()
+check(omp_panel.error == mutation_error and omp_panel.rows["recent:omp-2"].ref.unread == false, "failed unread writes report the error without showing an unpersisted flag")
+mutation_error = nil
+-- Open chats reuse the window's existing unseen-result ledger.
+panel.event(omp_panel, {ev = "action", act = "live-agents", value = {agents = {{pane = 9, title = "Open chat", state = "idle", cwd = "/tmp/recents/repo"}}}}, cx)
+action(omp_panel, "mode", "projects")
+table.clear(opened)
+action(omp_panel, "mark-unread", "live:9")
+check(opened[1] == "tern-projects://unread?pane=9", "Mark as unread on an open chat routes to the window's unread ledger")
 -- The harness picker is searchable from the keyboard.
 action(retargeted, "default-picker"); flush()
 check(retargeted.picker and retargeted.picker.kind == "default-harness", "default-picker opens the harness picker")

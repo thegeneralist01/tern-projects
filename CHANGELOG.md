@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## Unreleased
+
+### Added
+- Chat context menus offer Mark as unread; indexed chats retain unread state across reindexing, with Mark as read and acknowledgement on opening or preview.
+
 ## [0.2.28] — 2026-12-23
 
 ### Added

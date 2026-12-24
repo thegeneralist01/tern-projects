@@ -51,8 +51,8 @@ function v.row_agent(row: any): (string?, string, string)
 	return nil, "terminal", tone
 end
 
-local LIVE_ICON: {[string]: string} = { working = "activity", waiting_input = "clock", done = "check", failed = "x-circle", idle = "pause" }
-local LIVE_TONE: {[string]: string} = { working = "accent", waiting_input = "warning", done = "success", failed = "error", idle = "muted" }
+local LIVE_ICON: {[string]: string} = { working = "activity", waiting_input = "clock", done = "check", failed = "x-circle", idle = "pause", unread = "eye" }
+local LIVE_TONE: {[string]: string} = { working = "accent", waiting_input = "warning", done = "success", failed = "error", idle = "muted", unread = "accent" }
 
 function v.live_active(row: any): boolean
 	return row.state == "working" or row.state == "waiting_input"
@@ -80,6 +80,8 @@ function v.live_state(row: any, now: number?): any
 		text = i18n.t("state.done", "Done")
 	elseif state == "failed" then
 		text = i18n.t("state.failed", "Failed")
+	elseif state == "unread" then
+		text = i18n.t("state.unread", "Unread")
 	else
 		text = i18n.t("state.idle", "Idle")
 	end
