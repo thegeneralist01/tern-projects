@@ -565,6 +565,20 @@ check(s.confirm == rm_ref and rm_ref.focus == 2, "remove confirm identity and fo
 check(rm_ref.title == "移除 “Demo”？", "remove confirm title localized")
 check(find_button_by_id(rm_ref.buttons, "cancel").label == "取消" and find_button_by_id(rm_ref.buttons, "remove-confirm").label == "移除项目", "remove confirm buttons localized")
 
+-- Resetting folder matches keeps the same consent target when the locale changes.
+active_locale = "en"
+s.confirm = nil
+modules.panel.view(s, cx)
+modules.panel.event(s, {ev = "action", id = "main.rows." .. proj_key, act = "reset-folder-matches…"}, cx)
+local reset_ref = s.confirm
+check(reset_ref ~= nil, "reset folder matches confirmation opened")
+reset_ref.focus = 2
+active_locale = "zh-Hans"
+modules.panel.view(s, cx)
+check(s.confirm == reset_ref and reset_ref.focus == 2, "reset confirmation and focus preserved")
+check(reset_ref.title == "重置“Demo”的文件夹匹配？", "reset confirmation title localized")
+check(find_button_by_id(reset_ref.buttons, "cancel").label == "取消" and find_button_by_id(reset_ref.buttons, "reset-matches-confirm").label == "重置文件夹匹配", "reset confirmation buttons localized")
+
 -- 7e. Options menu title refreshes on locale switch
 active_locale = "en"
 s.confirm = nil

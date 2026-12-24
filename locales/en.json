@@ -202,6 +202,7 @@
     "folders_note_one": "New chats start in the primary folder. Chats from this folder, including subfolders, appear here.",
     "folders_note_many": "New chats start in the primary folder. Chats from these folders, including subfolders, appear here.",
     "folders_note_remote": " Remote folders open chats on their host over SSH.",
+    "retained_chats_note": " Previously matched chats stay until you choose Reset folder matches… from the project menu.",
     "add_folder_btn": "Add folder…",
     "add_remote_folder_btn": "Add remote folder…",
     "save_changes": "Save changes",
@@ -488,6 +489,7 @@
       "cancelled": "New chat cancelled"
     },
     "mutate": {
+      "resetting": "Resetting…",
       "deleting": "Deleting…",
       "removing": "Removing…",
       "ignoring": "Ignoring…",
@@ -528,7 +530,11 @@
       "remove_body": "The project is removed from your sidebar. Chats and source folders will not be deleted. Chats you moved here go back to matching by folder.",
       "remove_btn": "Remove project",
       "removed": "Project removed",
-      "removed_body": "Chats and folders were not changed."
+      "removed_body": "Chats and folders were not changed.",
+      "reset_matches_title": "Reset folder matches for “{name}”?",
+      "reset_matches_body": "Match chats to this project's current folders instead of keeping old folder matches. Chats moved here manually stay. No chats or files are deleted, and pins, archive and unread state stay unchanged.",
+      "reset_matches_btn": "Reset folder matches",
+      "matches_reset": "Folder matches reset"
     },
     "remote": {
       "status_unavailable": "Remote hosts unavailable",
@@ -735,6 +741,7 @@
       "new_chat_anywhere": "New chat on a host or folder…",
       "open_chats": "Open chats…",
       "edit_project": "Edit project…",
+      "reset_folder_matches": "Reset folder matches…",
       "remove_project": "Remove project…",
       "save_as_project": "Save as project…",
       "ignore_source_folder": "Ignore source folder…",

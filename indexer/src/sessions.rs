@@ -305,7 +305,7 @@ fn projection(
                 continue;
             }
             let updated = matching.first().map(|s| s.updated_ms).unwrap_or(0);
-            result.push((!matching.is_empty(),updated,p.created_ms,p.id.parse::<i64>()?,json!({"id":p.id,"name":p.name,"icon":p.icon,"folders":p.folders,"hidden":hidden,"count":matching.len(),"updated_ms":updated,"sessions":matching.iter().take(per as usize).collect::<Vec<_>>()})));
+            result.push((!matching.is_empty(),updated,p.created_ms,p.id.parse::<i64>()?,json!({"id":p.id,"name":p.name,"icon":p.icon,"created_ms":p.created_ms,"folders":p.folders,"hidden":hidden,"count":matching.len(),"updated_ms":updated,"sessions":matching.iter().take(per as usize).collect::<Vec<_>>()})));
         }
         result.sort_by(|a, b| {
             b.0.cmp(&a.0)

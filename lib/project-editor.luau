@@ -218,6 +218,7 @@ function editor.view(d: any, busy: boolean): any
 	if #d.folders > 0 then
 		local note = if #d.folders == 1 then i18n.t("editor.folders_note_one", "New chats start in the primary folder. Chats from this folder, including subfolders, appear here.") else i18n.t("editor.folders_note_many", "New chats start in the primary folder. Chats from these folders, including subfolders, appear here.")
 		if remote_count > 0 then note ..= i18n.t("editor.folders_note_remote", " Remote folders open chats on their host over SSH.") end
+		if d.id then note ..= i18n.t("editor.retained_chats_note", " Previously matched chats stay until you choose Reset folder matches… from the project menu.") end
 		table.insert(body, c.note(note))
 	end
 	table.insert(body, ui.el("div", {class = "tp-row"}, {

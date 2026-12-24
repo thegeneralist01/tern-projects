@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## Unreleased
+
+### Added
+- Projects offer Reset folder matches to undo chats retained from an earlier source folder without deleting chats or changing manual assignments, pins, archive state, or unread state.
+
 ## [0.2.28] — 2026-12-23
 
 ### Added

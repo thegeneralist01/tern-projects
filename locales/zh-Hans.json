@@ -202,6 +202,7 @@
     "folders_note_one": "新建对话在主目录启动。此文件夹（含子目录）的对话都会显示在此处。",
     "folders_note_many": "新建对话在主目录启动。这些文件夹（含子目录）的对话都会显示在此处。",
     "folders_note_remote": " 远程文件夹通过 SSH 在对应主机上打开对话。",
+    "retained_chats_note": " 以前匹配的对话会保留，直到你在项目菜单中选择“重置文件夹匹配…”。",
     "add_folder_btn": "添加文件夹…",
     "add_remote_folder_btn": "添加远程文件夹…",
     "save_changes": "保存更改",
@@ -488,6 +489,7 @@
       "cancelled": "已取消新建对话"
     },
     "mutate": {
+      "resetting": "正在重置…",
       "deleting": "正在删除…",
       "removing": "正在移除…",
       "ignoring": "正在忽略…",
@@ -528,7 +530,11 @@
       "remove_body": "该项目将从侧边栏移除，对话和源文件夹不会被删除。手动移动到此项目的对话将恢复按文件夹匹配。",
       "remove_btn": "移除项目",
       "removed": "项目已移除",
-      "removed_body": "对话和文件夹未受影响。"
+      "removed_body": "对话和文件夹未受影响。",
+      "reset_matches_title": "重置“{name}”的文件夹匹配？",
+      "reset_matches_body": "清除旧文件夹保留的匹配，让对话按项目当前的文件夹重新归类。手动移入的对话仍会保留。不会删除对话或文件，也不会更改固定、归档和未读状态。",
+      "reset_matches_btn": "重置文件夹匹配",
+      "matches_reset": "文件夹匹配已重置"
     },
     "remote": {
       "status_unavailable": "远程主机不可用",
@@ -735,6 +741,7 @@
       "new_chat_anywhere": "在主机或文件夹新建对话…",
       "open_chats": "已打开对话…",
       "edit_project": "编辑项目…",
+      "reset_folder_matches": "重置文件夹匹配…",
       "remove_project": "移除项目…",
       "save_as_project": "保存为项目…",
       "ignore_source_folder": "忽略源文件夹…",
