@@ -335,6 +335,24 @@ check(created[#created].args[3] == "passive", "a panel in a hidden tab starts pa
 local show_events = take()
 check(has(show_events, new_p1, "sidebar-sync") and has(show_events, new_p1, "open=search:/one"), "the shown panel is synced and switched to the mode")
 
+-- Another window attached to this host can give a tab its own panel at the same moment.
+local function rival(id, tab)
+    table.insert(panes, {pane = id, block = PANEL, kind = "plugin", tab = tab, cwd = "", title = "Projects"})
+    tabs[tab].root = insert_beside(tabs[tab].root, tab, id, "left", 0.3)
+end
+rival(9000, 1)
+run_timer(1200)
+check(find_pane(9000) == nil and find_pane(new_p1) ~= nil, "a duplicate panel with a higher id is closed")
+rival(50, 1)
+rival(51, 2)
+take()
+run_timer(1200)
+check(find_pane(50) ~= nil and find_pane(new_p1) == nil, "the lowest id stays, even when another window made it")
+check(find_pane(51) ~= nil and find_pane(new_p2) == nil and #panes == 5, "a hidden tab is left with one panel too")
+check(has(take(), 50, "sidebar-sync"), "the panel that stays in the shown tab is synced")
+check(saved_state().open == true, "closing duplicates does not hide the sidebar")
+new_p1, new_p2 = 50, 51
+
 -- Closing a panel while its tab stays open hides the sidebar everywhere.
 cx.layout:close(new_p2)
 hooks.pane_closed({pane = new_p2}, cx); run_soon()
