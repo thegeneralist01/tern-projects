@@ -3,10 +3,16 @@
 -- finished) to every Projects panel in this window. Independent of the
 -- Workspaces bridge, which only publishes after OVNFS is detected.
 local open_chats = require("./open-chats")
+local fmt = require("./fmt")
 local i18n = require("./i18n")
 local M = {}
 local KIND = "tern-projects.panel"
 local SINCE_KEY = "live-since:v1"
+-- Names this window in what it publishes: pane ids only mean something in the window that listed them.
+local WINDOW = string.format("%d-%d", os.time(), math.random(1, 1000000000))
+-- Unchanged lists are sent again this often, so a panel knows its window is still there. Keep it well
+-- under the panel's LIVE_LEASE.
+local HEARTBEAT = 5
 local started = false
 local since: {[string]: {at: number, cwd: string}} = {}
 local since_loaded = false
@@ -120,19 +126,66 @@ local function panels(cx: any): {number}
 	return out
 end
 
-local sent: {[number]: string} = {}
+-- The attached machine each pane is on.
+local function pane_hosts(cx: any): {[number]: any}
+	local out: {[number]: any} = {}
+	local ok, hosts = pcall(function() return cx.hosts:list() end)
+	if not ok then return out end
+	for _, host in hosts do
+		for _, pane in host.panes do out[pane] = host end
+	end
+	return out
+end
+
+-- The list as one panel gets it. Each window packs its own host tag into a remote pane's id, so ids of
+-- one pane differ between windows, but the offset between two panes of one machine does not.
+local function encode(agents: {any}, panel: number, hosts: {[number]: any}): string
+	local host = hosts[panel]
+	for _, row in agents do
+		row.offset = if host ~= nil and hosts[row.pane] == host then row.pane - panel else nil
+	end
+	return tern.json.encode({agents = agents, window = WINDOW, here = host ~= nil and host.kind == "local"})
+end
+
+local sent: {[number]: {payload: string, at: number}} = {}
 
 local function publish(cx: any)
 	local targets = panels(cx)
 	if #targets == 0 then return end
-	local payload = tern.json.encode({agents = snapshot(cx)})
+	local agents, hosts, now = snapshot(cx), pane_hosts(cx), os.time()
 	for _, pane in targets do
-		-- Send only changes; the panel ticks its own elapsed times.
-		if sent[pane] ~= payload then
-			sent[pane] = payload
+		local payload = encode(agents, pane, hosts)
+		-- Send only changes and the heartbeat; the panel ticks its own elapsed times.
+		local last = sent[pane]
+		if last == nil or last.payload ~= payload or now - last.at >= HEARTBEAT then
+			sent[pane] = {payload = payload, at = now}
 			pcall(function() cx.session:event(pane, {ev = "action", id = "main", act = "live-agents", value = payload}) end)
 		end
 	end
+end
+
+-- The pane a panel link names, as this window knows it. Another window attached to the panel's host may
+-- have listed the row, so its pane id is meaningless here. On the panel's machine the offset from the
+-- panel finds the pane; elsewhere, look for the chat's folder on the other machines, then its title.
+local function linked_pane(cx: any, link: any, route: string): number?
+	local query = string.match(link.url, "^tern%-projects://" .. route .. "%?(.*)$")
+	if query == nil then return nil end
+	local fields: {[string]: string} = {}
+	for name, value in string.gmatch(query, "([a-z]+)=([^&]*)") do fields[name] = fmt.unpct(value) end
+	if fields.window == nil or fields.window == WINDOW then return tonumber(fields.pane) end
+	local offset = tonumber(fields.offset)
+	if offset then return link.pane + offset end
+	local hosts = pane_hosts(cx)
+	local folder: {number}, titled: {number} = {}, {}
+	for _, chat in open_chats.list(cx) do
+		if chat.cwd == fields.cwd and hosts[chat.pane] ~= hosts[link.pane] then
+			table.insert(folder, chat.pane)
+			if chat.title == fields.title then table.insert(titled, chat.pane) end
+		end
+	end
+	-- Agents retitle themselves, so the title only has to settle which of several chats it is.
+	if #folder == 1 then return folder[1] end
+	return if #titled == 1 then titled[1] else nil
 end
 
 -- Seeing a pane's tab acknowledges its finished mark.
@@ -233,11 +286,11 @@ function M.start()
 		local origin = panes(cx)[tostring(link.pane)]
 		if not origin or origin.block ~= KIND then return nil end
 		if string.match(link.url, "^tern%-projects://live%?") then
-			cx.session:event(link.pane, {ev = "action", id = "main", act = "live-agents", value = tern.json.encode({agents = snapshot(cx)})})
+			cx.session:event(link.pane, {ev = "action", id = "main", act = "live-agents", value = encode(snapshot(cx), link.pane, pane_hosts(cx))})
 			return {handled = true}
 		end
-		local unread = tonumber(string.match(link.url, "^tern%-projects://unread%?pane=(%d+)$") or "")
-		if unread then
+		if string.match(link.url, "^tern%-projects://unread%?") then
+			local unread = linked_pane(cx, link, "unread")
 			for _, chat in open_chats.list(cx) do
 				if chat.pane == unread then
 					marks[unread] = {pane = unread, state = if chat.state == "failed" then "failed" else "unread", at = os.time(), tab = chat.tab}
@@ -247,9 +300,9 @@ function M.start()
 			end
 			return {handled = true}
 		end
-		local pane = tonumber(string.match(link.url, "^tern%-projects://focus%?pane=(%d+)$") or "")
-		if pane then
-			if not M.focus(cx, pane) then
+		if string.match(link.url, "^tern%-projects://focus%?") then
+			local pane = linked_pane(cx, link, "focus")
+			if pane == nil or not M.focus(cx, pane) then
 				cx:toast("info", i18n.t("live_agents.other_session_title", "Agent is in another session"), i18n.t("live_agents.other_session_body", "Switch to its session to focus it."))
 			end
 			return {handled = true}

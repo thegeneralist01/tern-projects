@@ -291,6 +291,27 @@ action(omp_panel, "mode", "projects")
 table.clear(opened)
 action(omp_panel, "mark-unread", "live:9")
 check(opened[1] == "tern-projects://unread?pane=9", "Mark as unread on an open chat routes to the window's unread ledger")
+-- Two windows attached to this host publish different lists; the panel keeps to one.
+local function publish(window, here, ...)
+    local agents = {}
+    for _, pane in {...} do table.insert(agents, {pane = pane, title = "Chat " .. pane, state = "idle", cwd = "/tmp/a b"}) end
+    panel.event(omp_panel, {ev = "action", act = "live-agents", value = {agents = agents, window = window, here = here}}, cx)
+    return #omp_panel.live
+end
+omp_panel.live_owner = nil
+check(publish("remote", false, 1, 2, 3) == 3, "a remote window's list shows while no other window publishes")
+check(publish("local", true, 4) == 1, "this machine's window takes the list over at once")
+check(publish("remote", false, 1, 2, 3) == 1, "a remote window does not replace it")
+check(publish("local", true, 4, 5) == 2, "the owning window's updates apply")
+table.clear(opened)
+action(omp_panel, "focus-live", "4")
+check(opened[1] == "tern-projects://focus?pane=4&window=local&cwd=%2Ftmp%2Fa%20b&title=Chat%204", "a click names the listing window, folder and title")
+omp_panel.live_owner.at -= 15
+check(publish("remote", false, 1, 2, 3) == 3, "a remote window takes over once this machine's window is gone")
+omp_panel.live[1].offset = -6
+table.clear(opened)
+action(omp_panel, "focus-live", "1")
+check(string.find(opened[1], "&offset=-6", 1, true) ~= nil, "a click passes the row's offset from the panel")
 -- The harness picker is searchable from the keyboard.
 action(retargeted, "default-picker"); flush()
 check(retargeted.picker and retargeted.picker.kind == "default-harness", "default-picker opens the harness picker")
