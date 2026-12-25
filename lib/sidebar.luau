@@ -316,7 +316,9 @@ local function remember_width(cx: any, pane: number)
 	end
 end
 
--- Every panel pane in this window, by tab, and the window's pane list.
+-- Every panel pane in this window, by tab, and the window's pane list. Windows
+-- attached to one host can each give a new tab a panel before seeing the
+-- other's; the lowest id is the tab's panel, so they all keep the same one.
 local function collect(cx: any): ({[number]: number}, {number}, {any})
 	local by_tab: {[number]: number} = {}
 	local all: {number} = {}
@@ -331,7 +333,9 @@ local function collect(cx: any): ({[number]: number}, {number}, {any})
 	for _, p in infos do
 		if p.block == KIND then
 			table.insert(all, p.pane)
-			if type(p.tab) == "number" and (sessions == nil or local_tab[p.tab]) then by_tab[p.tab] = p.pane end
+			if type(p.tab) == "number" and (sessions == nil or local_tab[p.tab]) then
+				by_tab[p.tab] = math.min(by_tab[p.tab] or p.pane, p.pane)
+			end
 		end
 	end
 	return by_tab, all, infos
@@ -438,9 +442,9 @@ local function ensure_panel(cx: any, tab: number, mode: string?, cwd: string?, b
 	return created
 end
 
-local function close_all(cx: any, all: {number}, restore_focus: boolean?)
+local function close_panels(cx: any, list: {number})
 	closing = true
-	for _, pane in all do
+	for _, pane in list do
 		pcall(function() cx.layout:close(pane) end)
 		cols_by_panel[pane] = nil
 		applied_by_panel[pane] = nil
@@ -448,6 +452,10 @@ local function close_all(cx: any, all: {number}, restore_focus: boolean?)
 		remote_pending[pane] = nil
 	end
 	closing = false
+end
+
+local function close_all(cx: any, all: {number}, restore_focus: boolean?)
+	close_panels(cx, all)
 	known = {}
 	if restore_focus and prev_focus ~= nil then
 		for _, p in cx.session:panes() do
@@ -488,6 +496,11 @@ follow = function(cx: any)
 			end
 		end
 	end
+	local extra: {number} = {}
+	for _, p in infos do
+		if p.block == KIND and type(p.tab) == "number" and by_tab[p.tab] ~= nil and by_tab[p.tab] ~= p.pane then table.insert(extra, p.pane) end
+	end
+	close_panels(cx, extra)
 	for _, info in local_tabs(cx) do
 		ensure_panel(cx, info.id, "projects", tab_cwd(cx, info.id, infos), by_tab)
 	end
@@ -496,6 +509,7 @@ follow = function(cx: any)
 	end
 	local panel = by_tab[tab]
 	if panel == nil then return end
+	local replaced = known[tab] ~= nil and known[tab] ~= panel
 	known[tab] = panel
 	-- Keep the shown panel at the saved column width with one ratio write.
 	local share = left_share(cx, tab, panel)
@@ -572,7 +586,7 @@ follow = function(cx: any)
 		end
 	end
 	-- The tab's panel catches up with the view state and folder the user left in the last tab.
-	if last_shown_tab ~= tab then
+	if last_shown_tab ~= tab or replaced then
 		local previous = if last_shown_tab ~= nil then by_tab[last_shown_tab] else nil
 		if previous ~= nil and previous ~= panel then
 			pcall(function() cx.session:event(previous, { ev = "action", id = "main", act = "sidebar-inactive" }) end)
