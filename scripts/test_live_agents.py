@@ -122,8 +122,12 @@ check(focus(77, "elsewhere", 9, "Running chat") == 10, "Another window's row on 
 check(focus(77, "elsewhere", 9, "Renamed since") == nil, "Several chats in the folder and no matching title focus nothing")
 check(focus(42, "elsewhere", 9, "Running chat") == nil, "A chat in the same folder on the panel's machine is not mistaken for one elsewhere")
 local other = table.remove(chats, 1)
-check(focus(77, "elsewhere", 9, "Renamed since") == 10, "The only chat in the folder is found after it retitles itself")
+check(focus(77, "elsewhere", 9, "Renamed since") == nil, "A single chat in the folder with another title is not focused by folder alone")
 table.insert(chats, 1, other)
+-- Another window's unread link resolves the pane by offset, not by the foreign id.
+events = {}
+route({pane = 42, url = "tern-projects://unread?pane=9&window=elsewhere&offset=" .. tostring(10 - 42)}, cx)
+check(#events >= 1 and events[#events].value.agents[1].pane == 10 and events[#events].value.agents[1].unread == true, "Another window's unread link marks the offset pane")
 table.remove(visible)
 -- An unchanged list is repeated, but only as a heartbeat that tells the panel this window is still there.
 -- Only the running chat: idle rows carry the current time.
@@ -146,6 +150,13 @@ table.remove(visible, 3)
 hooks.pane_closed({pane = 10}, cx)
 check(chat(10) == nil, "Closed panes leave no unread row")
 check(mark(10).handled == true and chat(10) == nil, "A stale menu cannot recreate a closed chat")
+-- A window-half reload keeps its published id, so its panel takes the list back without waiting for the lease.
+table.insert(visible, {pane = 77, block = "tern-projects.panel", tab = 3})
+cx.window_key = function() return "" end
+local before_reload = published.window
+load("live-agents").start()
+route({pane = 77, url = "tern-projects://live?"}, cx)
+check(events[#events].value.window == before_reload, "A window reload keeps its published id")
 print("Open chats unread: " .. tostring(checks) .. " assertions passed (no model or network)")
 '''
     with tempfile.TemporaryDirectory(prefix="live-agents-") as directory:

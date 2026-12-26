@@ -9,7 +9,26 @@ local M = {}
 local KIND = "tern-projects.panel"
 local SINCE_KEY = "live-since:v1"
 -- Names this window in what it publishes: pane ids only mean something in the window that listed them.
-local WINDOW = string.format("%d-%d", os.time(), math.random(1, 1000000000))
+-- Kept per window key in KV so a window-half reload or a reopened window (the panel block keeps running
+-- in the host half) keeps the same name and takes its list back at once instead of waiting for the lease.
+local WINDOW_KEY = "live-window:v1:"
+local window_name: string? = nil
+local function window_id(cx: any): string
+	if window_name then return window_name end
+	local key = ""
+	local ok, value = pcall(function() return cx:window_key() end)
+	if ok and type(value) == "string" then key = value end
+	local stored_key = WINDOW_KEY .. key
+	local read_ok, stored = pcall(tern.kv.get, stored_key)
+	if read_ok and type(stored) == "string" and stored ~= "" then
+		window_name = stored
+		return stored
+	end
+	local created = string.format("%d-%d", os.time(), math.random(1, 1000000000))
+	pcall(tern.kv.set, stored_key, created)
+	window_name = created
+	return created
+end
 -- Unchanged lists are sent again this often, so a panel knows its window is still there. Keep it well
 -- under the panel's LIVE_LEASE.
 local HEARTBEAT = 5
@@ -139,12 +158,12 @@ end
 
 -- The list as one panel gets it. Each window packs its own host tag into a remote pane's id, so ids of
 -- one pane differ between windows, but the offset between two panes of one machine does not.
-local function encode(agents: {any}, panel: number, hosts: {[number]: any}): string
+local function encode(cx: any, agents: {any}, panel: number, hosts: {[number]: any}): string
 	local host = hosts[panel]
 	for _, row in agents do
 		row.offset = if host ~= nil and hosts[row.pane] == host then row.pane - panel else nil
 	end
-	return tern.json.encode({agents = agents, window = WINDOW, here = host ~= nil and host.kind == "local"})
+	return tern.json.encode({agents = agents, window = window_id(cx), here = host ~= nil and host.kind == "local"})
 end
 
 local sent: {[number]: {payload: string, at: number}} = {}
@@ -154,7 +173,7 @@ local function publish(cx: any)
 	if #targets == 0 then return end
 	local agents, hosts, now = snapshot(cx), pane_hosts(cx), os.time()
 	for _, pane in targets do
-		local payload = encode(agents, pane, hosts)
+		local payload = encode(cx, agents, pane, hosts)
 		-- Send only changes and the heartbeat; the panel ticks its own elapsed times.
 		local last = sent[pane]
 		if last == nil or last.payload ~= payload or now - last.at >= HEARTBEAT then
@@ -172,19 +191,19 @@ local function linked_pane(cx: any, link: any, route: string): number?
 	if query == nil then return nil end
 	local fields: {[string]: string} = {}
 	for name, value in string.gmatch(query, "([a-z]+)=([^&]*)") do fields[name] = fmt.unpct(value) end
-	if fields.window == nil or fields.window == WINDOW then return tonumber(fields.pane) end
+	if fields.window == nil or fields.window == window_id(cx) then return tonumber(fields.pane) end
 	local offset = tonumber(fields.offset)
 	if offset then return link.pane + offset end
 	local hosts = pane_hosts(cx)
-	local folder: {number}, titled: {number} = {}, {}
+	local titled: {number} = {}
 	for _, chat in open_chats.list(cx) do
-		if chat.cwd == fields.cwd and hosts[chat.pane] ~= hosts[link.pane] then
-			table.insert(folder, chat.pane)
-			if chat.title == fields.title then table.insert(titled, chat.pane) end
+		if chat.cwd == fields.cwd and chat.title == fields.title and hosts[chat.pane] ~= hosts[link.pane] then
+			table.insert(titled, chat.pane)
 		end
 	end
-	-- Agents retitle themselves, so the title only has to settle which of several chats it is.
-	if #folder == 1 then return folder[1] end
+	-- Match on the title too: one chat in the folder on another machine may be a different chat (closed
+	-- since, or on a machine this window does not have attached), and focusing the wrong one is worse
+	-- than missing the click.
 	return if #titled == 1 then titled[1] else nil
 end
 
@@ -286,7 +305,7 @@ function M.start()
 		local origin = panes(cx)[tostring(link.pane)]
 		if not origin or origin.block ~= KIND then return nil end
 		if string.match(link.url, "^tern%-projects://live%?") then
-			cx.session:event(link.pane, {ev = "action", id = "main", act = "live-agents", value = encode(snapshot(cx), link.pane, pane_hosts(cx))})
+			cx.session:event(link.pane, {ev = "action", id = "main", act = "live-agents", value = encode(cx, snapshot(cx), link.pane, pane_hosts(cx))})
 			return {handled = true}
 		end
 		if string.match(link.url, "^tern%-projects://unread%?") then
