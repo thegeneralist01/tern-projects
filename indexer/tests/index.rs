@@ -649,3 +649,70 @@ fn agy_reindexes_when_existing_chunk_text_or_offsets_change_in_place() {
     assert_eq!(from_inc["sessions"][0]["messages"], 7);
     assert_eq!(from_inc["sessions"][0]["last_assistant"], "MMA");
 }
+
+#[test]
+fn opencode_v2_indexes_v2_store_and_prefers_v2_over_v1() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let db = home.join("index.sqlite");
+    let store = home.join(".local/share/opencode");
+    std::fs::create_dir_all(&store).unwrap();
+    let conn = rusqlite::Connection::open(store.join("opencode.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE session_v2(
+             id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, model TEXT,
+             time_created INTEGER, time_updated INTEGER, time_archived INTEGER
+         );
+         CREATE TABLE session_message(
+             id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, data TEXT
+         );
+         CREATE TABLE session_part(
+             message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, data TEXT
+         );
+         INSERT INTO session_v2 VALUES('ses_v2',NULL,'V2 chat','/work/v2','{\"id\":\"m1\",\"providerID\":\"p\"}',1000,2000,NULL);
+         INSERT INTO session_message VALUES('u1','ses_v2','user',0,'{\"text\":\"First question about orbit\"}');
+         INSERT INTO session_message VALUES('a1','ses_v2','assistant',1,'{\"content\":[]}');
+         INSERT INTO session_part VALUES('a1','ses_v2',0,'text','{\"type\":\"text\",\"text\":\"First answer from v2\"}');
+         INSERT INTO session_message VALUES('a2','ses_v2','assistant',2,'{\"content\":[{\"type\":\"text\",\"text\":\"Inline fallback answer\"}]}');
+         INSERT INTO session_message VALUES('s1','ses_v2','synthetic',3,'{\"text\":\"synthetic note\"}');
+         INSERT INTO session_v2 VALUES('ses_child','ses_v2','Child','/work/v2',NULL,1000,2000,NULL);
+         INSERT INTO session_v2 VALUES('ses_archived',NULL,'Archived','/work/v2',NULL,1000,2000,3000);",
+    ).unwrap();
+    // Frozen v1 tables alongside the v2 ones must not win over v2.
+    conn.execute_batch(
+        "CREATE TABLE session(id TEXT PRIMARY KEY,parent_id TEXT,title TEXT,directory TEXT,model TEXT,time_created INTEGER,time_updated INTEGER,time_archived INTEGER);
+         CREATE TABLE message(id TEXT PRIMARY KEY,session_id TEXT,time_created INTEGER,data TEXT);
+         CREATE TABLE part(id TEXT PRIMARY KEY,session_id TEXT,message_id TEXT,data TEXT);
+         INSERT INTO session VALUES('ses_v1',NULL,'V1 chat','/work/v1',NULL,500,600,NULL);
+         INSERT INTO message VALUES('m','ses_v1',500,'{\"role\":\"user\"}');
+         INSERT INTO part VALUES('p','ses_v1','m','{\"type\":\"text\",\"text\":\"Frozen v1 text\"}');",
+    ).unwrap();
+
+    let result = run_cmd(&db, home, &["index"]);
+    assert_eq!(result["errors"], serde_json::json!([]), "index errors: {result}");
+    let sessions = run_cmd(&db, home, &["query"]);
+    let list = sessions["sessions"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "only the top-level v2 chat is indexed: {sessions}");
+    let chat = &list[0];
+    assert_eq!(chat["uid"], "opencode:ses_v2");
+    assert_eq!(chat["title"], "V2 chat");
+    assert_eq!(chat["cwd"], "/work/v2");
+    assert_eq!(chat["model"], "m1");
+    assert_eq!(chat["messages"], 2);
+    assert_eq!(chat["last_assistant"], "Inline fallback answer");
+    assert_eq!(chat["resume"]["argv"], serde_json::json!(["opencode", "--session", "ses_v2"]));
+    for term in ["orbit", "First answer from v2", "Inline fallback answer"] {
+        let hit = run_cmd(&db, home, &["query", "--q", term]);
+        assert_eq!(
+            hit["sessions"][0]["uid"], "opencode:ses_v2",
+            "search for {term}: {hit}"
+        );
+    }
+    assert!(
+        run_cmd(&db, home, &["query", "--q", "synthetic"])["sessions"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "synthetic v2 messages are not chat text"
+    );
+}

@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- **OpenCode v2 history and deletion**: OpenCode v2 chats are indexed from the v2 store (`session_v2`, `session_message`, `session_part`) while v1 stores keep working. Permanent deletion now verifies the same store generation the CLI deletes from, refuses when the CLI and store generations differ, and runs v2 deletion with `--standalone` so no background service is left behind.
+
 ## [0.2.34] — 2026-12-26
 
 ### Fixed

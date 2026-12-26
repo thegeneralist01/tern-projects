@@ -8,16 +8,20 @@ pub(super) struct Plan {
     ids: Vec<String>,
     databases: Vec<(PathBuf, String, String)>,
     rollouts: Vec<PathBuf>,
+    /// OpenCode only: the CLI and store are v2 (`session_v2` tables); deletion
+    /// runs with `--standalone` so no background service is left behind.
+    opencode_v2: bool,
     pub(super) state: Vec<Value>,
 }
 
 pub(super) fn prepare(home: &Path, chat: &Chat) -> Result<super::Plan> {
     valid_id(&chat.id)?;
     let executable = crate::harnesses::native_delete_executable(home, &chat.agent)?;
-    inspect(home, chat, executable)
+    let opencode_v2 = crate::harnesses::opencode_v2_help(&executable.help);
+    inspect(home, chat, executable.path, opencode_v2)
 }
 
-fn inspect(home: &Path, chat: &Chat, executable: PathBuf) -> Result<super::Plan> {
+fn inspect(home: &Path, chat: &Chat, executable: PathBuf, opencode_v2: bool) -> Result<super::Plan> {
     let mut stamps = BTreeSet::new();
     stamps.insert(executable.canonicalize()?);
     let mut p = Plan {
@@ -27,6 +31,7 @@ fn inspect(home: &Path, chat: &Chat, executable: PathBuf) -> Result<super::Plan>
         ids: vec![chat.id.clone()],
         databases: vec![],
         rollouts: vec![],
+        opencode_v2: false,
         state: vec![],
     };
     let mut targets = vec![];
@@ -127,6 +132,22 @@ fn inspect(home: &Path, chat: &Chat, executable: PathBuf) -> Result<super::Plan>
         validate_database(&root, &path)?;
         let conn = crate::db::open_readonly(&path)?;
         let conn = conn.unchecked_transaction()?;
+        // Native deletion must verify the store generation the CLI deletes from:
+        // v1 `session delete` removes v1 rows, v2 removes `session_v2` rows.
+        let store_v2 = table_exists(&conn, "session_v2")?;
+        ensure!(
+            opencode_v2 == store_v2,
+            if opencode_v2 {
+                "OpenCode v2 CLI needs the v2 session store; run OpenCode once to upgrade the store, then try again"
+            } else {
+                "The OpenCode session store was upgraded to v2; update the OpenCode CLI before deleting this chat"
+            }
+        );
+        let (session, message, part) = if store_v2 {
+            ("session_v2", "session_message", "session_part")
+        } else {
+            ("session", "message", "part")
+        };
         let mut queue = vec![chat.id.clone()];
         let mut seen = BTreeSet::new();
         while let Some(id) = queue.pop() {
@@ -134,7 +155,8 @@ fn inspect(home: &Path, chat: &Chat, executable: PathBuf) -> Result<super::Plan>
                 seen.insert(id.clone()),
                 "OpenCode session hierarchy contains a cycle or duplicate child"
             );
-            let mut stmt = conn.prepare("SELECT id FROM session WHERE parent_id=?1 ORDER BY id")?;
+            let mut stmt =
+                conn.prepare(&format!("SELECT id FROM {session} WHERE parent_id=?1 ORDER BY id"))?;
             let children = stmt
                 .query_map([&id], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -146,21 +168,22 @@ fn inspect(home: &Path, chat: &Chat, executable: PathBuf) -> Result<super::Plan>
         p.ids = seen.into_iter().collect();
         for id in &p.ids {
             targets.push(format!(
-                "{}: session[id={id}] and native-owned messages/parts",
+                "{}: {session}[id={id}] and native-owned messages/parts",
                 path.display()
             ));
         }
         // Required source schemas are checked before invoking the native mutation.
         for (table, column) in [
-            ("session", "id"),
-            ("message", "session_id"),
-            ("part", "session_id"),
+            (session, "id"),
+            (message, "session_id"),
+            (part, "session_id"),
         ] {
             conn.prepare(&format!("SELECT {column} FROM {table} LIMIT 0"))?;
             snapshot_rows(&conn, &path, table, column, &p.ids, &mut p.state)?;
             p.databases
                 .push((path.clone(), table.into(), column.into()));
         }
+        p.opencode_v2 = store_v2;
     }
     Ok(super::Plan {
         ids: p.ids.clone(),
@@ -211,6 +234,15 @@ fn snapshot_rows(
         );
     }
     Ok(())
+}
+
+fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
+    let count: i64 = conn.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        [name],
+        |r| r.get(0),
+    )?;
+    Ok(count > 0)
 }
 
 fn validate_database(root: &Path, path: &Path) -> Result<()> {
@@ -273,10 +305,10 @@ pub(super) fn execute(home: &Path, p: &Plan) -> Result<()> {
     // Re-run identity/capability discovery at the point of mutation; no raw-SQL fallback exists.
     let executable = crate::harnesses::native_delete_executable(home, &p.agent)?;
     ensure!(
-        executable == p.executable,
+        executable.path == p.executable,
         "Harness executable changed; obtain a fresh deletion preview"
     );
-    let mut command = Command::new(executable);
+    let mut command = Command::new(&executable.path);
     command
         .current_dir(home)
         .stdin(Stdio::null())
@@ -300,16 +332,23 @@ pub(super) fn execute(home: &Path, p: &Plan) -> Result<()> {
     ] {
         command.env_remove(key);
     }
-    if p.agent == "codex" {
-        command.args(["delete", &p.id, "--force"]);
-    } else {
-        command.args(["session", "delete", &p.id]);
-    }
+    command.args(native_args(p));
     let output = command
         .output()
         .with_context(|| format!("Running {} native permanent deletion", p.agent))?;
     ensure!(output.status.success(),"{} native deletion failed ({}): {}. No cache rows were removed; obtain a new preview before another attempt",p.agent,output.status,String::from_utf8_lossy(&output.stderr).trim());
     Ok(())
+}
+
+fn native_args(p: &Plan) -> Vec<String> {
+    if p.agent == "codex" {
+        vec!["delete".into(), p.id.clone(), "--force".into()]
+    } else if p.opencode_v2 {
+        // A private standalone server: v2 otherwise leaves `opencode serve --service` running.
+        vec!["session".into(), "delete".into(), p.id.clone(), "--standalone".into()]
+    } else {
+        vec!["session".into(), "delete".into(), p.id.clone()]
+    }
 }
 
 pub(super) fn verify(_home: &Path, p: &Plan) -> Result<()> {
@@ -357,10 +396,29 @@ mod tests {
     }
     fn inspected(home: &Path, chat: &Chat) -> super::super::Plan {
         // Inventory tests never discover or invoke a harness CLI.
-        inspect(home, chat, std::env::current_exe().unwrap()).unwrap()
+        inspect(home, chat, std::env::current_exe().unwrap(), false).unwrap()
     }
     fn version(home: &Path, chat: &Chat) -> String {
         super::super::token(chat, &inspected(home, chat)).unwrap()
+    }
+    fn version_v2(home: &Path, chat: &Chat) -> String {
+        let plan = inspect(home, chat, std::env::current_exe().unwrap(), true).unwrap();
+        super::super::token(chat, &plan).unwrap()
+    }
+
+    #[test]
+    fn opencode_v1_delete_args_stay_unchanged() {
+        let plan = Plan {
+            agent: "opencode".into(),
+            executable: PathBuf::new(),
+            id: "target".into(),
+            ids: vec!["target".into()],
+            databases: vec![],
+            rollouts: vec![],
+            opencode_v2: false,
+            state: vec![],
+        };
+        assert_eq!(native_args(&plan), vec!["session", "delete", "target"]);
     }
 
     #[test]
@@ -519,8 +577,94 @@ mod tests {
         assert_ne!(descendant_changed, version(home.path(), &target));
         db.execute("DROP TABLE part", []).unwrap();
         assert!(
-            inspect(home.path(), &target, std::env::current_exe().unwrap()).is_err(),
+            inspect(home.path(), &target, std::env::current_exe().unwrap(), false).is_err(),
             "unknown required schema must refuse preflight"
+        );
+    }
+
+    #[test]
+    fn opencode_v2_confirmation_tracks_v2_descendants_rows_and_cli_generation() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".local/share/opencode");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = Connection::open(root.join("opencode.db")).unwrap();
+        db.execute_batch("PRAGMA journal_mode=WAL;
+            CREATE TABLE session_v2(id TEXT PRIMARY KEY,parent_id TEXT,title TEXT,time_updated INTEGER);
+            CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,data TEXT);
+            CREATE TABLE session_part(message_id TEXT,session_id TEXT,ordinal INTEGER,data TEXT);
+            INSERT INTO session_v2 VALUES('target',NULL,'Target',1),('child','target','Child',1),('neighbor',NULL,'Neighbor',1);
+            INSERT INTO session_message VALUES('message','child','child message'),('other','neighbor','other message');
+            INSERT INTO session_part VALUES('message','child',0,'child part'),('other','neighbor',0,'other part');").unwrap();
+        let target = chat("opencode", "target");
+        let executable = std::env::current_exe().unwrap();
+        let original = version_v2(home.path(), &target);
+        let plan = inspect(home.path(), &target, executable.clone(), true).unwrap();
+        let Operation::Native(native) = &plan.operation else {
+            panic!("expected a native deletion plan");
+        };
+        assert!(native.opencode_v2, "v2 CLI on a v2 store uses v2 deletion");
+        assert_eq!(plan.ids, vec!["child", "target"]);
+        assert_eq!(
+            native.databases.iter().map(|(_, table, _)| table.as_str()).collect::<Vec<_>>(),
+            vec!["session_v2", "session_message", "session_part"]
+        );
+        assert!(plan.targets.iter().all(|t| t.contains("session_v2[id=")));
+        assert_eq!(
+            native_args(native),
+            vec!["session", "delete", "target", "--standalone"]
+        );
+
+        db.execute_batch(
+            "UPDATE session_v2 SET title='Unrelated update',time_updated=2 WHERE id='neighbor';
+            UPDATE session_message SET data='unrelated message update' WHERE session_id='neighbor';
+            INSERT INTO session_part VALUES('other','neighbor',1,'unrelated new part');",
+        )
+        .unwrap();
+        assert_eq!(original, version_v2(home.path(), &target));
+        db.execute("UPDATE session_part SET data='changed child part' WHERE message_id='message'", [])
+            .unwrap();
+        let part_changed = version_v2(home.path(), &target);
+        assert_ne!(original, part_changed);
+        db.execute("UPDATE session_message SET data='changed child message' WHERE id='message'", [])
+            .unwrap();
+        let message_changed = version_v2(home.path(), &target);
+        assert_ne!(part_changed, message_changed);
+        db.execute("INSERT INTO session_v2 VALUES('grandchild','child','Grandchild',1)", [])
+            .unwrap();
+        let descendant_changed = version_v2(home.path(), &target);
+        assert_ne!(message_changed, descendant_changed);
+        assert_eq!(
+            inspect(home.path(), &target, executable.clone(), true).unwrap().ids,
+            vec!["child", "grandchild", "target"]
+        );
+
+        // The CLI generation and the store generation must match.
+        assert!(
+            inspect(home.path(), &target, executable.clone(), false).is_err(),
+            "a v1 CLI must refuse a v2 store"
+        );
+        db.execute("DROP TABLE session_part", []).unwrap();
+        assert!(
+            inspect(home.path(), &target, executable, true).is_err(),
+            "unknown required v2 schema must refuse preflight"
+        );
+    }
+
+    #[test]
+    fn opencode_v2_cli_refuses_a_v1_store() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".local/share/opencode");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = Connection::open(root.join("opencode.db")).unwrap();
+        db.execute_batch("
+            CREATE TABLE session(id TEXT PRIMARY KEY,parent_id TEXT,title TEXT,time_updated INTEGER);
+            CREATE TABLE message(id TEXT PRIMARY KEY,session_id TEXT,data TEXT);
+            CREATE TABLE part(id TEXT PRIMARY KEY,session_id TEXT,message_id TEXT,data TEXT);
+            INSERT INTO session VALUES('target',NULL,'Target',1);").unwrap();
+        let target = chat("opencode", "target");
+        assert!(
+            inspect(home.path(), &target, std::env::current_exe().unwrap(), true).is_err(),
+            "a v2 CLI must refuse an un-upgraded v1 store"
         );
     }
 

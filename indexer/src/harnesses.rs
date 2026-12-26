@@ -168,7 +168,7 @@ pub fn discover(home: &Path, id: &str) -> Result<Option<Executable>> {
 
 /// Native deletion callers get the same identity checks as launch callers and
 /// must not fall back to raw SQL if the installed command is unsupported.
-pub fn native_delete_executable(home: &Path, harness: &str) -> Result<PathBuf> {
+pub fn native_delete_executable(home: &Path, harness: &str) -> Result<Executable> {
     let executable = discover(home, harness)?
         .with_context(|| format!("Install {} to enable permanent deletion", label(harness)))?;
     match harness {
@@ -181,7 +181,6 @@ pub fn native_delete_executable(home: &Path, harness: &str) -> Result<PathBuf> {
             }
         }
         "opencode" => {
-            ensure_opencode_delete_supported(&executable.help)?;
             let help = executable
                 .verify_subcommand(&["session", "delete"])
                 .context("Update OpenCode to enable permanent deletion")?;
@@ -197,7 +196,7 @@ pub fn native_delete_executable(home: &Path, harness: &str) -> Result<PathBuf> {
         ),
     }
     executable.ensure_unchanged()?;
-    Ok(executable.path)
+    Ok(executable)
 }
 
 fn harness_cache_path(db_path: &Path) -> PathBuf {
@@ -585,14 +584,10 @@ fn opencode_v2(header: &str) -> bool {
             .any(|line| line.trim_start().starts_with("opencode <subcommand>"))
 }
 
-/// Native deletion for OpenCode inspects and verifies the v1 tables (`session`,
-/// `message`, `part`); v2's `session delete` removes from its separate v2 store,
-/// so refuse it until deletion verifies that store too.
-fn ensure_opencode_delete_supported(help: &str) -> Result<()> {
-    if opencode_v2(&help_header(help)) {
-        bail!("Permanent deletion is not supported for OpenCode v2 yet");
-    }
-    Ok(())
+/// Whether the help text belongs to the OpenCode v2 CLI. Native deletion requires
+/// the store generation the CLI actually deletes from (`session` or `session_v2`).
+pub(crate) fn opencode_v2_help(help: &str) -> bool {
+    opencode_v2(&help_header(help))
 }
 
 fn identifies(id: &str, help: &str) -> bool {
@@ -999,10 +994,8 @@ ARGUMENTS
 SUBCOMMANDS
   session    Manage sessions";
         assert!(identifies("opencode", v2));
-        assert!(opencode_v2(&help_header(v2)));
-        // Native deletion inspects and verifies the v1 tables, so v2 help must not unlock it.
-        assert!(ensure_opencode_delete_supported(legacy).is_ok());
-        assert!(ensure_opencode_delete_supported(v2).is_err());
+        assert!(!opencode_v2_help(legacy));
+        assert!(opencode_v2_help(v2));
 
         assert!(!identifies("opencode", "OpenCode command line interface migration"));
         assert!(!identifies(
