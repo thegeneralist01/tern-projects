@@ -386,6 +386,60 @@ created, toasts = {}, {}
 check(sidebar.show(cx, "projects", "/remote") == nil, "missing remote host half refuses to show")
 check(#created == 0, "no panel is created without the remote host half")
 check(#toasts == 1 and string.find(toasts[1].text, "isn't available on devbox", 1, true) ~= nil, "remote host toast explains how to install")
+-- Back on the local host with a settled panel in every tab.
+local function reset_local()
+	sidebar.hide(cx)
+	current_host = {id = 0, name = "local", kind = "local", sessions = {1}}
+	block_types = {{kind = PANEL}}
+	focused = 1
+	sidebar.show(cx, "projects", "/one")
+	hooks.focus({pane = 1, tab = 1}, cx); run_soon(); run_settle()
+	local by = {}
+	for _, p in panes do if p.block == PANEL then by[p.tab] = p.pane end end
+	check(by[1] and by[2] and saved_state().open == true, "a settled panel in each local tab")
+	return by[1], by[2]
+end
+
+-- The tab map is built from pane metadata and the current host's tabs. A panel
+-- that is still listed but missing from that map for one tick has not been
+-- closed: the reconcile must neither hide the sidebar nor split in a second
+-- panel. Here the host's session list reads differently while panes are
+-- collected and while a tab is looked up, as when it changes mid-reconcile on
+-- a window with a remote host attached.
+local a1, b1 = reset_local()
+local in_collect = false
+local real_panes, real_tabs, real_current = cx.session.panes, cx.session.tabs, cx.hosts.current
+cx.session.panes = function() in_collect = true; return real_panes() end
+cx.session.tabs = function() in_collect = false; return real_tabs() end
+local remote_reads = 0
+cx.hosts.current = function()
+	if in_collect then
+		remote_reads += 1
+		return {id = 1, name = "devbox", kind = "remote", sessions = {99}}
+	end
+	return {id = 0, name = "local", kind = "local", sessions = {1}}
+end
+check(run_timer(1200), "the safety tick runs")
+cx.hosts.current, cx.session.panes, cx.session.tabs = real_current, real_panes, real_tabs
+check(remote_reads > 0, "the tick saw the host filter change while collecting")
+check(saved_state().open == true, "a listed panel missing from the tab map does not hide the sidebar")
+check(find_pane(a1) and find_pane(b1), "both panels stay")
+check(#created == 2, "no second panel is split in while the map is incomplete")
+
+-- A listed panel whose tab is not reported for a tick (PaneInfo.tab is
+-- optional; a parked pane has no tab) is in the same position.
+local a2, b2 = reset_local()
+find_pane(a2).tab = nil
+check(run_timer(1200), "the safety tick runs")
+check(saved_state().open == true and find_pane(a2) ~= nil, "a panel with an unreported tab is left open")
+check(#created == 4, "no second panel is split in for it")
+find_pane(a2).tab = 1
+
+-- A panel the user really closed still hides the sidebar everywhere.
+local a3, b3 = reset_local()
+cx.layout:close(b3)
+hooks.pane_closed({pane = b3}, cx); run_soon()
+check(saved_state().open == false and find_pane(a3) == nil, "closing a panel still hides the sidebar and the other tabs' panels")
 print("Sidebar: " .. tostring(assertions) .. " assertions passed (no terminal or window)")
 '''.replace("__SOURCE__", source)
     with tempfile.TemporaryDirectory(prefix="sidebar-") as directory:
