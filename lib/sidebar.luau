@@ -417,6 +417,17 @@ local function ensure_panel(cx: any, tab: number, mode: string?, cwd: string?, b
 	local layout = cx.session:layout(tab)
 	if not layout or layout.zoomed then return nil end
 	local pane = by_tab[tab]
+	-- `by_tab` is built from pane metadata and the current host's tabs; the pane
+	-- recorded for this tab is still its panel for as long as the window lists
+	-- it (not parked, still a panel, and not moved to another tab), so reuse it
+	-- instead of splitting in a second one.
+	if pane == nil and known[tab] ~= nil then
+		for _, p in cx.session:panes() do
+			if p.pane == known[tab] and not p.parked and (p.block == KIND or p.block == nil) and (p.tab == nil or p.tab == tab) then
+				pane = p.pane; by_tab[tab] = pane; break
+			end
+		end
+	end
 	if pane ~= nil then
 		if left_share(cx, tab, pane) == nil then
 			local target = first_leaf(layout.root, pane)
@@ -485,9 +496,23 @@ follow = function(cx: any)
 		return
 	end
 	-- A panel that vanished from a tab that is still open was closed by the user.
+	-- Judge that by the pane id recorded for the tab, not by `by_tab`: that map
+	-- is derived from pane metadata (block kind, tab, the current host's
+	-- sessions), so a listed pane whose metadata is not settled yet or whose tab
+	-- is filtered out for this host is absent from it without having been
+	-- closed. Only a pane id missing from the window's own pane list is gone.
 	if not closing then
-		for known_tab in known do
-			if by_tab[known_tab] == nil and tab_exists(cx, known_tab) then
+		local present: {[number]: boolean} = {}
+		local has_panel: {[number]: boolean} = {}
+		for _, p in infos do
+			if not p.parked then present[p.pane] = true end
+			if p.block == KIND and type(p.tab) == "number" and not p.parked then has_panel[p.tab] = true end
+		end
+		for known_tab, known_pane in known do
+			-- A recorded panel that left the pane list is a user close only when its tab
+			-- still exists and lists no other panel: another client may have replaced it
+			-- (a duplicate cleanup, or a new panel made by another window).
+			if not present[known_pane] and not has_panel[known_tab] and tab_exists(cx, known_tab) then
 				if last_cols then write_width(last_cols) end
 				write_open(false)
 				close_all(cx, all, false)
@@ -509,6 +534,11 @@ follow = function(cx: any)
 	close_panels(cx, extra)
 	for _, info in local_tabs(cx) do
 		ensure_panel(cx, info.id, "projects", tab_cwd(cx, info.id, infos), by_tab)
+	end
+	-- Keep `known` on each hidden tab's current panel too, so a panel another client
+	-- replaced is not read as a user close on a later tick.
+	for _, info in local_tabs(cx) do
+		if info.id ~= tab and by_tab[info.id] ~= nil then known[info.id] = by_tab[info.id] end
 	end
 	for known_tab in known do
 		if not tab_exists(cx, known_tab) then known[known_tab] = nil end
