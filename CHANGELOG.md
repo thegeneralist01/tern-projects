@@ -5,7 +5,7 @@
 ## Unreleased
 
 ### Fixed
-- OpenCode v2 CLI is recognized by harness discovery, while older OpenCode CLI help remains supported.
+- OpenCode v2 CLI is recognized by harness discovery and launch planning, while older OpenCode CLI help remains supported. Permanent deletion from Tern stays unavailable for OpenCode v2 for now.
 
 ## [0.2.30] — 2026-12-24
 
