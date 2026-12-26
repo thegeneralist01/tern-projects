@@ -813,8 +813,31 @@ local function resume(s: any, chat: any)
 		acknowledge_chat(s, chat)
 	end
 end
--- A live agent pane already showing this chat (same folder and title).
-local function live_pane_for(s: any, chat: any): number?
+-- Seconds an Open chats list stays with the window that published it after its last message.
+local LIVE_LEASE = 15
+-- Every window attached to this host publishes its own Open chats list here, and this pane has one view
+-- for all of them: keep to one window's list. A window on this machine wins over remote ones; the
+-- others take over once it stops publishing.
+local function accept_live(s: any, data: any): boolean
+	local now, owner, here = os.time(), s.live_owner, data.here == true
+	if owner and owner.window ~= data.window and now - owner.at < LIVE_LEASE and (owner.here or not here) then return false end
+	s.live_owner = {window = data.window, here = here, at = now}
+	s.live = data.agents or {}
+	for _, row in s.live do row.window = data.window end
+	return true
+end
+-- Ask the clicking window to focus or mark a live row. Its pane id belongs to the window that listed it;
+-- the offset from this panel, or folder and title on another machine, let any other window find the chat.
+local function open_live(s: any, route: string, row: any)
+	local url = "tern-projects://" .. route .. "?pane=" .. tostring(row.pane)
+	if row.window then
+		url ..= "&window=" .. fmt.pct(row.window) .. "&cwd=" .. fmt.pct(row.cwd or "") .. "&title=" .. fmt.pct(row.title or "")
+		if row.offset then url ..= "&offset=" .. tostring(row.offset) end
+	end
+	s.cx:open(url)
+end
+-- A live agent row already showing this chat (same folder and title).
+local function live_row_for(s: any, chat: any): any?
 	if type(chat.host) == "string" and chat.host ~= "" then return nil end
 	local function norm(t: any): string
 		if type(t) ~= "string" then return "" end
@@ -823,7 +846,7 @@ local function live_pane_for(s: any, chat: any): number?
 	local title = norm(chat.title)
 	if title == "" then return nil end
 	for _, row in s.live or {} do
-		if row.cwd == chat.cwd and norm(row.title) == title then return row.pane end
+		if row.cwd == chat.cwd and norm(row.title) == title then return row end
 	end
 	return nil
 end
@@ -834,9 +857,9 @@ local function open_chat_row(s: any, chat: any)
 	local last = s.last_resume
 	if last and last.uid == chat.uid and now - last.at < 1 then return end
 	s.last_resume = {uid = chat.uid, at = now}
-	local pane = live_pane_for(s, chat)
-	if pane ~= nil then
-		s.cx:open("tern-projects://focus?pane=" .. tostring(pane))
+	local row = live_row_for(s, chat)
+	if row ~= nil then
+		open_live(s, "focus", row)
 		acknowledge_chat(s, chat)
 		return
 	end
@@ -2368,7 +2391,7 @@ local function picker_action(s: any, act: string?)
 	elseif p.kind == "open-chats" then
 		if act == "choose" and it then
 			s.picker = nil
-			s.cx:open("tern-projects://focus?pane=" .. tostring(it.id))
+			open_live(s, "focus", it.data)
 		end
 	elseif p.kind == "new-chat" then
 		if act == "choose" and it then
@@ -2594,7 +2617,7 @@ local function row_action(s: any, act: string, key: string)
 	end
 	if row.kind == "live" then
 		if act == "live-focus" then action(s, "focus-live", tostring(row.ref.pane))
-		elseif act == "mark-unread" then s.cx:open("tern-projects://unread?pane=" .. tostring(row.ref.pane))
+		elseif act == "mark-unread" then open_live(s, "unread", row.ref)
 		elseif act == "live-copy-cwd" then copy(s, row.ref.cwd or "", i18n.t("panel.resume.what_folder", "folder")) end
 		return
 	end
@@ -2634,7 +2657,9 @@ action = function(s: any, act: string, value: string?)
 	if act == "preview-close" then close_preview(s); return end
 	if act == "focus-live" then
 		local pane = tonumber(value or "")
-		if pane then s.cx:open("tern-projects://focus?pane=" .. tostring(pane)) end
+		for _, row in s.live or {} do
+			if row.pane == pane then open_live(s, "focus", row); break end
+		end
 		return
 	end
 	if act == "open-pr" then
@@ -4110,8 +4135,7 @@ local panel: BlockDef<any> = {
 		local id, name = ev.id or "", ev.ev
 		if name == "action" and ev.act == "live-agents" then
 			local ok, data = pcall(tern.json.decode, ev.value or "")
-			if ok and type(data) == "table" then
-				s.live = data.agents or {}
+			if ok and type(data) == "table" and accept_live(s, data) then
 				if s.mode == "projects" then rebuild(s) end
 				cx:render()
 			end
