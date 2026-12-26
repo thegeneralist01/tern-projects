@@ -2,6 +2,12 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## [0.2.32] — 2026-12-26
+
+### Fixed
+- **One Projects panel per tab**: when two windows can add a panel to the same new tab, every window keeps the lowest pane id and closes the duplicate, so a tab no longer ends up with two sidebars. Closing a duplicate never hides the sidebar, and a panel replaced this way is re-synced in the shown tab.
+- Thanks to [@ChiThang-50Cent](https://github.com/ChiThang-50Cent) for [PR #33](https://github.com/thegeneralist01/tern-projects/pull/33).
+
 ## [0.2.31] — 2026-12-26
 
 ### Fixed
