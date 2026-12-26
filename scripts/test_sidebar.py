@@ -352,6 +352,9 @@ check(find_pane(51) ~= nil and find_pane(new_p2) == nil and #panes == 5, "a hidd
 check(has(take(), 50, "sidebar-sync"), "the panel that stays in the shown tab is synced")
 check(saved_state().open == true, "closing duplicates does not hide the sidebar")
 new_p1, new_p2 = 50, 51
+-- The tick after closing duplicates keeps the sidebar open: the closed panes must not read as a user close.
+run_timer(1200)
+check(saved_state().open == true and find_pane(50) ~= nil and find_pane(51) ~= nil and #panes == 5, "the tick after closing duplicates keeps the sidebar open")
 
 -- Closing a panel while its tab stays open hides the sidebar everywhere.
 cx.layout:close(new_p2)

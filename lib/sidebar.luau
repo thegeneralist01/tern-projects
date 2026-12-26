@@ -498,7 +498,13 @@ follow = function(cx: any)
 	end
 	local extra: {number} = {}
 	for _, p in infos do
-		if p.block == KIND and type(p.tab) == "number" and by_tab[p.tab] ~= nil and by_tab[p.tab] ~= p.pane then table.insert(extra, p.pane) end
+		if p.block == KIND and type(p.tab) == "number" and by_tab[p.tab] ~= nil and by_tab[p.tab] ~= p.pane then
+			table.insert(extra, p.pane)
+			-- Keep `known` on the surviving panel for hidden tabs: a duplicate this window
+			-- closes is not a panel the user closed. The shown tab is updated below, after
+			-- `replaced` compares it.
+			if p.tab ~= tab and known[p.tab] == p.pane then known[p.tab] = by_tab[p.tab] end
+		end
 	end
 	close_panels(cx, extra)
 	for _, info in local_tabs(cx) do
