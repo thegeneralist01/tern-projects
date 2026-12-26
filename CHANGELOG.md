@@ -2,6 +2,12 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## [0.2.33] — 2026-12-26
+
+### Fixed
+- **Sidebar stays open with a remote host attached**: a Projects panel that is still listed is no longer mistaken for one the user closed, so the sidebar stays open instead of hiding itself and splitting a second panel into the tab. A panel that was really closed or parked still hides the sidebar everywhere, and a panel replaced by another client is not treated as a user close.
+- Thanks to [@ltx15382710886-png](https://github.com/ltx15382710886-png) for [PR #35](https://github.com/thegeneralist01/tern-projects/pull/35).
+
 ## [0.2.32] — 2026-12-26
 
 ### Fixed
