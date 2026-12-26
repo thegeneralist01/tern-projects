@@ -348,10 +348,17 @@ local function drop_broken(cx: any)
 	if not checked_reload then
 		checked_reload = true
 		if #all > 0 then
+			-- Panes recorded in `known` were created or adopted by this load; only
+			-- panes that predate it can be leftovers from a reload, and a pane that
+			-- was just split may not have rendered its block yet.
+			local ours: {[number]: boolean} = {}
+			for _, pane in known do ours[pane] = true end
 			for _, pane in all do
-				local ok, read = pcall(function() return cx.session:read(pane) end)
-				if ok and type(read) == "table" and read.kind == "plugin" and type(read.text) == "string" and string.find(read.text, "no block type", 1, true) then
-					table.insert(broken, pane)
+				if not ours[pane] then
+					local ok, read = pcall(function() return cx.session:read(pane) end)
+					if ok and type(read) == "table" and read.kind == "plugin" and type(read.text) == "string" and string.find(read.text, "no block type", 1, true) then
+						table.insert(broken, pane)
+					end
 				end
 			end
 		end
@@ -413,6 +420,14 @@ local function ensure_panel(cx: any, tab: number, mode: string?, cwd: string?, b
 	local layout = cx.session:layout(tab)
 	if not layout or layout.zoomed then return nil end
 	local pane = by_tab[tab]
+	-- `by_tab` is built from pane metadata and the current host's tabs; the pane
+	-- recorded for this tab is still its panel for as long as the window lists
+	-- it, so reuse it instead of splitting in a second one.
+	if pane == nil and known[tab] ~= nil then
+		for _, p in cx.session:panes() do
+			if p.pane == known[tab] then pane = p.pane; by_tab[tab] = pane; break end
+		end
+	end
 	if pane ~= nil then
 		if left_share(cx, tab, pane) == nil then
 			local target = first_leaf(layout.root, pane)
@@ -477,9 +492,16 @@ follow = function(cx: any)
 		return
 	end
 	-- A panel that vanished from a tab that is still open was closed by the user.
+	-- Judge that by the pane id recorded for the tab, not by `by_tab`: that map
+	-- is derived from pane metadata (block kind, tab, the current host's
+	-- sessions), so a listed pane whose metadata is not settled yet or whose tab
+	-- is filtered out for this host is absent from it without having been
+	-- closed. Only a pane id missing from the window's own pane list is gone.
 	if not closing then
-		for known_tab in known do
-			if by_tab[known_tab] == nil and tab_exists(cx, known_tab) then
+		local present: {[number]: boolean} = {}
+		for _, p in infos do present[p.pane] = true end
+		for known_tab, known_pane in known do
+			if not present[known_pane] and tab_exists(cx, known_tab) then
 				if last_cols then write_width(last_cols) end
 				write_open(false)
 				close_all(cx, all, false)
