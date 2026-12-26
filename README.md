@@ -242,6 +242,7 @@ Thanks to everyone who has contributed to tern-projects.
 <a href="https://github.com/TodoSomeThingM"><img src="docs/contributors/TodoSomeThingM.png" width="48" height="48" alt="@TodoSomeThingM" title="@TodoSomeThingM"></a>
 <a href="https://github.com/TurabiOzturk"><img src="docs/contributors/TurabiOzturk.png" width="48" height="48" alt="@TurabiOzturk" title="@TurabiOzturk"></a>
 <a href="https://github.com/ChiThang-50Cent"><img src="docs/contributors/ChiThang-50Cent.png" width="48" height="48" alt="@ChiThang-50Cent" title="@ChiThang-50Cent"></a>
+<a href="https://github.com/ltx15382710886-png"><img src="docs/contributors/ltx15382710886-png.png" width="48" height="48" alt="@ltx15382710886-png" title="@ltx15382710886-png"></a>
 </p>
 
 ---
