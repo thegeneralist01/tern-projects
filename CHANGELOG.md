@@ -2,6 +2,12 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## [0.2.31] — 2026-12-26
+
+### Fixed
+- **Open chats stays on one window's list**: when two windows are attached to the same host, each panel now keeps one window's Open chats list instead of flipping between them. A window on the panel's own machine wins; another window takes over after 15 seconds of silence, and a window-half reload or reopened window keeps its list immediately. Row links carry the publishing window, folder and title, so a click or Mark as unread focuses the right chat on either machine.
+- Thanks to [@ChiThang-50Cent](https://github.com/ChiThang-50Cent) for [PR #32](https://github.com/thegeneralist01/tern-projects/pull/32).
+
 ## [0.2.30] — 2026-12-24
 
 ### Added
