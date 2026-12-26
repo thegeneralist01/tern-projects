@@ -7,6 +7,18 @@
 ### Fixed
 - OpenCode v2 CLI is recognized by harness discovery and launch planning, while older OpenCode CLI help remains supported. Permanent deletion from Tern stays unavailable for OpenCode v2 for now.
 
+## [0.2.32] — 2026-12-26
+
+### Fixed
+- **One Projects panel per tab**: when two windows can add a panel to the same new tab, every window keeps the lowest pane id and closes the duplicate, so a tab no longer ends up with two sidebars. Closing a duplicate never hides the sidebar, and a panel replaced this way is re-synced in the shown tab.
+- Thanks to [@ChiThang-50Cent](https://github.com/ChiThang-50Cent) for [PR #33](https://github.com/thegeneralist01/tern-projects/pull/33).
+
+## [0.2.31] — 2026-12-26
+
+### Fixed
+- **Open chats stays on one window's list**: when two windows are attached to the same host, each panel now keeps one window's Open chats list instead of flipping between them. A window on the panel's own machine wins; another window takes over after 15 seconds of silence, and a window-half reload or reopened window keeps its list immediately. Row links carry the publishing window, folder and title, so a click or Mark as unread focuses the right chat on either machine.
+- Thanks to [@ChiThang-50Cent](https://github.com/ChiThang-50Cent) for [PR #32](https://github.com/thegeneralist01/tern-projects/pull/32).
+
 ## [0.2.30] — 2026-12-24
 
 ### Added
