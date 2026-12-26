@@ -2,10 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
-## Unreleased
+## [0.2.34] — 2026-12-26
 
 ### Fixed
-- OpenCode v2 CLI is recognized by harness discovery and launch planning, while older OpenCode CLI help remains supported. Permanent deletion from Tern stays unavailable for OpenCode v2 for now.
+- **OpenCode v2 is recognized**: OpenCode v2 CLI is recognized by harness discovery and launch planning, while older OpenCode CLI help remains supported. Permanent deletion from Tern stays unavailable for OpenCode v2 until deletion verifies the v2 store ([#38](https://github.com/thegeneralist01/tern-projects/issues/38)).
+- Thanks to [@ElderOrb](https://github.com/ElderOrb) for [PR #37](https://github.com/thegeneralist01/tern-projects/pull/37).
 
 ## [0.2.33] — 2026-12-26
 
