@@ -427,7 +427,7 @@ check(find_pane(a1) and find_pane(b1), "both panels stay")
 check(#created == 2, "no second panel is split in while the map is incomplete")
 
 -- A listed panel whose tab is not reported for a tick (PaneInfo.tab is
--- optional; a parked pane has no tab) is in the same position.
+-- optional) is in the same position.
 local a2, b2 = reset_local()
 find_pane(a2).tab = nil
 check(run_timer(1200), "the safety tick runs")
@@ -440,6 +440,29 @@ local a3, b3 = reset_local()
 cx.layout:close(b3)
 hooks.pane_closed({pane = b3}, cx); run_soon()
 check(saved_state().open == false and find_pane(a3) == nil, "closing a panel still hides the sidebar and the other tabs' panels")
+
+-- A panel replaced by another client (a duplicate cleanup, or a new panel made by
+-- another window) is not a user close: the tab still lists a panel.
+local a4, b4 = reset_local()
+local moves_before = #moves
+table.insert(panes, {pane = 60, block = PANEL, kind = "plugin", tab = 2, cwd = "", title = "Projects"})
+tabs[2].root = insert_beside(tabs[2].root, b4, 60, "left", 0.3)
+cx.layout:close(b4)
+check(run_timer(1200), "the safety tick runs")
+check(saved_state().open == true and find_pane(a4) ~= nil and find_pane(60) ~= nil, "a panel replaced by another client does not hide the sidebar")
+check(#moves == moves_before, "the replacement panel is reused without a move")
+
+-- A parked panel (no tab, parked, out of the layout) is a close: hide the sidebar
+-- instead of moving it back into its tab.
+local a5, b5 = reset_local()
+moves_before = #moves
+tabs[2].root = remove_pane(tabs[2].root, b5)
+local parked = find_pane(b5)
+parked.parked = true
+parked.tab = nil
+check(run_timer(1200), "the safety tick runs")
+check(saved_state().open == false and find_pane(a5) == nil, "a parked panel hides the sidebar")
+check(#moves == moves_before, "a parked panel is not moved back into its tab")
 print("Sidebar: " .. tostring(assertions) .. " assertions passed (no terminal or window)")
 '''.replace("__SOURCE__", source)
     with tempfile.TemporaryDirectory(prefix="sidebar-") as directory:
