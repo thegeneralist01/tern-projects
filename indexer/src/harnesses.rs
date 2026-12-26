@@ -181,6 +181,7 @@ pub fn native_delete_executable(home: &Path, harness: &str) -> Result<PathBuf> {
             }
         }
         "opencode" => {
+            ensure_opencode_delete_supported(&executable.help)?;
             let help = executable
                 .verify_subcommand(&["session", "delete"])
                 .context("Update OpenCode to enable permanent deletion")?;
@@ -569,13 +570,33 @@ fn help_has_flag(help: &str, flag: &str) -> bool {
     })
 }
 
+fn help_header(help: &str) -> String {
+    help.lines().take(40).collect::<Vec<_>>().join("\n").to_lowercase()
+}
+
+fn opencode_legacy(header: &str) -> bool {
+    header.contains("opencode [project]") && header.contains("start opencode")
+}
+
+fn opencode_v2(header: &str) -> bool {
+    header.contains("opencode command line interface")
+        && header
+            .lines()
+            .any(|line| line.trim_start().starts_with("opencode <subcommand>"))
+}
+
+/// Native deletion for OpenCode inspects and verifies the v1 tables (`session`,
+/// `message`, `part`); v2's `session delete` removes from its separate v2 store,
+/// so refuse it until deletion verifies that store too.
+fn ensure_opencode_delete_supported(help: &str) -> Result<()> {
+    if opencode_v2(&help_header(help)) {
+        bail!("Permanent deletion is not supported for OpenCode v2 yet");
+    }
+    Ok(())
+}
+
 fn identifies(id: &str, help: &str) -> bool {
-    let header = help
-        .lines()
-        .take(40)
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_lowercase();
+    let header = help_header(help);
     match id {
         "omp" => header
             .lines()
@@ -583,7 +604,7 @@ fn identifies(id: &str, help: &str) -> bool {
         "claude" => header.contains("claude code") && header.contains("usage: claude"),
         "codex" => header.contains("codex cli") && header.contains("usage: codex"),
         "pi" => header.contains("pi - ai coding assistant") && header.contains("pi [options]"),
-        "opencode" => header.contains("opencode [project]") && header.contains("start opencode"),
+        "opencode" => opencode_legacy(&header) || opencode_v2(&header),
         "agy" => {
             header
                 .lines()
@@ -947,6 +968,48 @@ mod tests {
         assert!(identifies("codex", "Codex CLI\nUsage: codex [OPTIONS]"));
         assert!(identifies("omp", "omp v18.11.0\nUSAGE"));
         assert!(!identifies("pi", "omp v18.11.0\nPI_CODING_AGENT_DIR"));
+    }
+
+    #[test]
+    fn recognizes_opencode_legacy_and_v2_help() {
+        let legacy = "\
+opencode [project]
+
+start opencode tui
+
+Commands:
+  opencode [project]  start opencode tui                              [default]
+
+Options:
+  --help     show help                                                 [boolean]
+  --version  show version number                                       [boolean]";
+        assert!(identifies("opencode", legacy));
+        assert!(!opencode_v2(&help_header(legacy)));
+
+        let v2 = "\
+DESCRIPTION
+  OpenCode command line interface
+
+USAGE
+  opencode <subcommand> [flags] [<directory>]
+
+ARGUMENTS
+  directory string    Directory to start OpenCode in (optional)
+
+SUBCOMMANDS
+  session    Manage sessions";
+        assert!(identifies("opencode", v2));
+        assert!(opencode_v2(&help_header(v2)));
+        // Native deletion inspects and verifies the v1 tables, so v2 help must not unlock it.
+        assert!(ensure_opencode_delete_supported(legacy).is_ok());
+        assert!(ensure_opencode_delete_supported(v2).is_err());
+
+        assert!(!identifies("opencode", "OpenCode command line interface migration"));
+        assert!(!identifies(
+            "opencode",
+            "OpenCode command line interface\nSee opencode <subcommand> docs"
+        ));
+        assert!(!identifies("opencode", "Another CLI\nUsage: another [options]"));
     }
 
     #[test]
