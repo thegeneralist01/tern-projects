@@ -583,7 +583,13 @@ fn identifies(id: &str, help: &str) -> bool {
         "claude" => header.contains("claude code") && header.contains("usage: claude"),
         "codex" => header.contains("codex cli") && header.contains("usage: codex"),
         "pi" => header.contains("pi - ai coding assistant") && header.contains("pi [options]"),
-        "opencode" => header.contains("opencode [project]") && header.contains("start opencode"),
+        "opencode" => {
+            (header.contains("opencode [project]") && header.contains("start opencode"))
+                || (header.contains("opencode command line interface")
+                    && header
+                        .lines()
+                        .any(|line| line.trim_start().starts_with("opencode <subcommand>")))
+        }
         "agy" => {
             header
                 .lines()
@@ -947,6 +953,39 @@ mod tests {
         assert!(identifies("codex", "Codex CLI\nUsage: codex [OPTIONS]"));
         assert!(identifies("omp", "omp v18.11.0\nUSAGE"));
         assert!(!identifies("pi", "omp v18.11.0\nPI_CODING_AGENT_DIR"));
+    }
+
+    #[test]
+    fn recognizes_opencode_legacy_and_v2_help() {
+        let legacy = "\
+opencode [project]
+
+Usage: opencode [project]
+
+Commands:
+  start opencode  Start OpenCode";
+        assert!(identifies("opencode", legacy));
+
+        let v2 = "\
+DESCRIPTION
+  OpenCode command line interface
+
+USAGE
+  opencode <subcommand> [flags] [<directory>]
+
+ARGUMENTS
+  directory string    Directory to start OpenCode in (optional)
+
+SUBCOMMANDS
+  session    Manage sessions";
+        assert!(identifies("opencode", v2));
+
+        assert!(!identifies("opencode", "OpenCode command line interface migration"));
+        assert!(!identifies(
+            "opencode",
+            "OpenCode command line interface\nSee opencode <subcommand> docs"
+        ));
+        assert!(!identifies("opencode", "Another CLI\nUsage: another [options]"));
     }
 
     #[test]

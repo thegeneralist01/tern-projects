@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- OpenCode v2 CLI is recognized by harness discovery, while older OpenCode CLI help remains supported.
+
 ## [0.2.30] — 2026-12-24
 
 ### Added
