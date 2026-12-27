@@ -6,7 +6,7 @@ pub(super) struct Plan {
     executable: PathBuf,
     id: String,
     ids: Vec<String>,
-    databases: Vec<(PathBuf, String, String)>,
+    databases: Vec<(PathBuf, String, Vec<&'static str>)>,
     rollouts: Vec<PathBuf>,
     /// OpenCode only: the CLI and store are v2 (`session_v2` tables); deletion
     /// runs with `--standalone` so no background service is left behind.
@@ -62,7 +62,7 @@ fn inspect(home: &Path, chat: &Chat, executable: PathBuf, opencode_v2: bool) -> 
                 validate_database(&root, &path)?;
                 let conn = crate::db::open_readonly(&path)?;
                 let conn = conn.unchecked_transaction()?;
-                snapshot_rows(&conn, &path, table, column, &p.ids, &mut p.state)?;
+                snapshot_rows(&conn, &path, table, &[column], &p.ids, &mut p.state)?;
                 let count: i64 = conn.query_row(
                     &format!("SELECT count(*) FROM {table} WHERE {column}=?1"),
                     [&chat.id],
@@ -94,7 +94,7 @@ fn inspect(home: &Path, chat: &Chat, executable: PathBuf, opencode_v2: bool) -> 
                         }
                     }
                 }
-                p.databases.push((path, table.into(), column.into()));
+                p.databases.push((path, table.into(), vec![column]));
             }
         }
         if let Some(path) = chat
@@ -143,11 +143,7 @@ fn inspect(home: &Path, chat: &Chat, executable: PathBuf, opencode_v2: bool) -> 
                 "The OpenCode session store was upgraded to v2; update the OpenCode CLI before deleting this chat"
             }
         );
-        let (session, message, part) = if store_v2 {
-            ("session_v2", "session_message", "session_part")
-        } else {
-            ("session", "message", "part")
-        };
+        let session = if store_v2 { "session_v2" } else { "session" };
         let mut queue = vec![chat.id.clone()];
         let mut seen = BTreeSet::new();
         while let Some(id) = queue.pop() {
@@ -173,15 +169,44 @@ fn inspect(home: &Path, chat: &Chat, executable: PathBuf, opencode_v2: bool) -> 
             ));
         }
         // Required source schemas are checked before invoking the native mutation.
-        for (table, column) in [
-            (session, "id"),
-            (message, "session_id"),
-            (part, "session_id"),
-        ] {
-            conn.prepare(&format!("SELECT {column} FROM {table} LIMIT 0"))?;
-            snapshot_rows(&conn, &path, table, column, &p.ids, &mut p.state)?;
+        let required: Vec<(&str, Vec<&'static str>)> = if store_v2 {
+            vec![
+                ("session_v2", vec!["id"]),
+                ("session_message", vec!["session_id"]),
+                ("session_part", vec!["session_id"]),
+            ]
+        } else {
+            vec![
+                ("session", vec!["id"]),
+                ("message", vec!["session_id"]),
+                ("part", vec!["session_id"]),
+            ]
+        };
+        for (table, columns) in required {
+            snapshot_rows(&conn, &path, table, &columns, &p.ids, &mut p.state)?;
             p.databases
-                .push((path.clone(), table.into(), column.into()));
+                .push((path.clone(), table.into(), columns));
+        }
+        if store_v2 {
+            // OpenCode v2 also removes/cascades these session-owned rows on delete.
+            // Snapshot and verify them when the store schema has them so leftover
+            // cleanup is detected and changes to owned rows invalidate the token.
+            for (table, columns) in [
+                ("session_inbox", vec!["session_id"]),
+                ("instruction_entry", vec!["session_id"]),
+                ("instruction_state", vec!["session_id"]),
+                ("blob_ref", vec!["session_id"]),
+                ("blob_ref_v2", vec!["session_id"]),
+                ("codemode_repl_session", vec!["session_id"]),
+                ("codemode_repl_blob_ref", vec!["session_id"]),
+                ("job", vec!["session_id", "child_session_id"]),
+                ("session_asset", vec!["session_id"]),
+            ] {
+                if table_has_columns(&conn, table, &columns)? {
+                    snapshot_rows(&conn, &path, table, &columns, &p.ids, &mut p.state)?;
+                    p.databases.push((path.clone(), table.into(), columns));
+                }
+            }
         }
         p.opencode_v2 = store_v2;
     }
@@ -199,18 +224,23 @@ fn snapshot_rows(
     conn: &Connection,
     path: &Path,
     table: &str,
-    column: &str,
+    owner_columns: &[&str],
     ids: &[String],
     state: &mut Vec<Value>,
 ) -> Result<()> {
     use rusqlite::types::ValueRef;
-    let mut stmt = conn.prepare(&format!("SELECT * FROM {table} WHERE {column}=?1"))?;
+    let where_clause = owner_columns
+        .iter()
+        .map(|column| format!("{column}=?1"))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let mut stmt = conn.prepare(&format!("SELECT * FROM {table} WHERE {where_clause}"))?;
     let columns = stmt
         .column_names()
         .into_iter()
         .map(str::to_string)
         .collect::<Vec<_>>();
-    let mut rows = Vec::new();
+    let mut rows = BTreeSet::new();
     for id in ids {
         let mut query = stmt.query([id])?;
         while let Some(row) = query.next()? {
@@ -224,13 +254,12 @@ fn snapshot_rows(
                     ValueRef::Blob(v) => json!(["blob", v]),
                 });
             }
-            rows.push(serde_json::to_string(&cells)?);
+            rows.insert(serde_json::to_string(&cells)?);
         }
     }
     if !rows.is_empty() {
-        rows.sort();
         state.push(
-            json!({"path":path,"table":table,"owner_column":column,"columns":columns,"rows":rows}),
+            json!({"path":path,"table":table,"owner_columns":owner_columns,"columns":columns,"rows":rows}),
         );
     }
     Ok(())
@@ -243,6 +272,17 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
         |r| r.get(0),
     )?;
     Ok(count > 0)
+}
+
+fn table_has_columns(conn: &Connection, table: &str, columns: &[&str]) -> Result<bool> {
+    if !table_exists(conn, table)? {
+        return Ok(false);
+    }
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(columns.iter().all(|column| names.iter().any(|name| name == column)))
 }
 
 fn validate_database(root: &Path, path: &Path) -> Result<()> {
@@ -352,14 +392,16 @@ fn native_args(p: &Plan) -> Vec<String> {
 }
 
 pub(super) fn verify(_home: &Path, p: &Plan) -> Result<()> {
-    for (path, table, column) in &p.databases {
+    for (path, table, columns) in &p.databases {
         let conn = crate::db::open_readonly(path)?;
+        let where_clause = columns
+            .iter()
+            .map(|column| format!("{column}=?1"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let sql = format!("SELECT count(*) FROM {table} WHERE {where_clause}");
         for id in &p.ids {
-            let count: i64 = conn.query_row(
-                &format!("SELECT count(*) FROM {table} WHERE {column}=?1"),
-                [id],
-                |r| r.get(0),
-            )?;
+            let count: i64 = conn.query_row(&sql, [id], |r| r.get(0))?;
             ensure!(
                 count == 0,
                 "Native deletion left {table} rows for {id} in {}; source cleanup is incomplete",
@@ -669,6 +711,110 @@ mod tests {
     }
 
     #[test]
+    fn opencode_v2_confirmation_and_verification_cover_session_owned_tables() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".local/share/opencode");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = Connection::open(root.join("opencode.db")).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+            CREATE TABLE session_v2(id TEXT PRIMARY KEY,parent_id TEXT,title TEXT,time_updated INTEGER);
+            CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,data TEXT);
+            CREATE TABLE session_part(message_id TEXT,session_id TEXT,ordinal INTEGER,data TEXT);
+            CREATE TABLE session_inbox(id TEXT PRIMARY KEY,session_id TEXT,payload TEXT);
+            CREATE TABLE instruction_entry(session_id TEXT,key TEXT,value TEXT);
+            CREATE TABLE instruction_state(session_id TEXT PRIMARY KEY,state TEXT);
+            CREATE TABLE blob_ref(session_id TEXT,message_id TEXT,hash TEXT,seq INTEGER);
+            CREATE TABLE blob_ref_v2(session_id TEXT,message_id TEXT,blob_id TEXT,seq INTEGER);
+            CREATE TABLE codemode_repl_session(session_id TEXT PRIMARY KEY,visible_seq INTEGER);
+            CREATE TABLE codemode_repl_blob_ref(session_id TEXT,hash TEXT);
+            CREATE TABLE job(notification_id TEXT PRIMARY KEY,id TEXT,session_id TEXT,child_session_id TEXT,status TEXT);
+            CREATE TABLE session_asset(id TEXT PRIMARY KEY,session_id TEXT);
+            INSERT INTO session_v2 VALUES('target',NULL,'Target',1),('child','target','Child',1),('neighbor',NULL,'Neighbor',1);
+            INSERT INTO session_message VALUES('message','child','child message'),('other','neighbor','other message');
+            INSERT INTO session_part VALUES('message','child',0,'child part'),('other','neighbor',0,'other part');
+            INSERT INTO session_inbox VALUES('inbox','target','{}'),('other-inbox','neighbor','{}');
+            INSERT INTO instruction_entry VALUES('child','k','v'),('neighbor','k','v');
+            INSERT INTO instruction_state VALUES('target','s'),('neighbor','s');
+            INSERT INTO blob_ref VALUES('target','message','h',0),('neighbor','other','h2',0);
+            INSERT INTO blob_ref_v2 VALUES('child','message','b',0),('neighbor','other','b2',0);
+            INSERT INTO codemode_repl_session VALUES('target',1),('neighbor',1);
+            INSERT INTO codemode_repl_blob_ref VALUES('child','rh'),('neighbor','rh2');
+            INSERT INTO job VALUES('n1','j1','target',NULL,'running'),('n2','j2','neighbor','child','running'),('n3','j3','neighbor',NULL,'done');
+            INSERT INTO session_asset VALUES('a1','target'),('a2','neighbor');",
+        )
+        .unwrap();
+        let target = chat("opencode", "target");
+        let executable = std::env::current_exe().unwrap();
+        let original = version_v2(home.path(), &target);
+        let plan = inspect(home.path(), &target, executable, true).unwrap();
+        let Operation::Native(native) = &plan.operation else {
+            panic!("expected a native deletion plan");
+        };
+        assert_eq!(
+            native.databases.iter().map(|(_, table, _)| table.as_str()).collect::<Vec<_>>(),
+            vec![
+                "session_v2",
+                "session_message",
+                "session_part",
+                "session_inbox",
+                "instruction_entry",
+                "instruction_state",
+                "blob_ref",
+                "blob_ref_v2",
+                "codemode_repl_session",
+                "codemode_repl_blob_ref",
+                "job",
+                "session_asset",
+            ]
+        );
+
+        db.execute_batch(
+            "UPDATE session_inbox SET payload='changed' WHERE id='other-inbox';
+             UPDATE job SET status='changed' WHERE id='j3';
+             INSERT INTO session_asset VALUES('a3','neighbor');",
+        )
+        .unwrap();
+        assert_eq!(
+            original,
+            version_v2(home.path(), &target),
+            "neighbor-owned session rows must not change the confirmation token"
+        );
+        db.execute("UPDATE job SET child_session_id='grandchild' WHERE id='j1'", [])
+            .unwrap();
+        let changed = version_v2(home.path(), &target);
+        assert_ne!(original, changed, "target job ownership changes must invalidate confirmation");
+        assert!(
+            verify(home.path(), native).is_err(),
+            "leftover session-owned rows must fail verification"
+        );
+
+        db.execute_batch(
+            "DELETE FROM session_v2 WHERE id IN ('target','child');
+             DELETE FROM session_message WHERE session_id IN ('target','child');
+             DELETE FROM session_part WHERE session_id IN ('target','child');
+             DELETE FROM session_inbox WHERE session_id IN ('target','child');
+             DELETE FROM instruction_entry WHERE session_id IN ('target','child');
+             DELETE FROM instruction_state WHERE session_id IN ('target','child');
+             DELETE FROM blob_ref WHERE session_id IN ('target','child');
+             DELETE FROM blob_ref_v2 WHERE session_id IN ('target','child');
+             DELETE FROM codemode_repl_session WHERE session_id IN ('target','child');
+             DELETE FROM codemode_repl_blob_ref WHERE session_id IN ('target','child');
+             DELETE FROM job WHERE session_id IN ('target','child') OR child_session_id IN ('target','child');
+             DELETE FROM session_asset WHERE session_id IN ('target','child');",
+        )
+        .unwrap();
+        verify(home.path(), native).unwrap();
+
+        db.execute("INSERT INTO job VALUES('n4','j4','neighbor','child','running')", [])
+            .unwrap();
+        assert!(
+            verify(home.path(), native).is_err(),
+            "a leftover job referencing a deleted child session must fail verification"
+        );
+    }
+
+    #[test]
     fn row_fingerprint_is_order_independent_and_preserves_sqlite_types() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(
@@ -679,10 +825,10 @@ mod tests {
         let ids = vec!["target".into()];
         let path = Path::new("/synthetic/history.sqlite");
         let mut original = vec![];
-        snapshot_rows(&db, path, "thread_items", "thread_id", &ids, &mut original).unwrap();
+        snapshot_rows(&db, path, "thread_items", &["thread_id"], &ids, &mut original).unwrap();
         db.execute_batch("DELETE FROM thread_items; INSERT INTO thread_items VALUES('target','second'),('target','first');").unwrap();
         let mut reordered = vec![];
-        snapshot_rows(&db, path, "thread_items", "thread_id", &ids, &mut reordered).unwrap();
+        snapshot_rows(&db, path, "thread_items", &["thread_id"], &ids, &mut reordered).unwrap();
         assert_eq!(original, reordered);
         db.execute(
             "UPDATE thread_items SET item_json=CAST(item_json AS BLOB) WHERE item_json='first'",
@@ -690,7 +836,7 @@ mod tests {
         )
         .unwrap();
         let mut blob = vec![];
-        snapshot_rows(&db, path, "thread_items", "thread_id", &ids, &mut blob).unwrap();
+        snapshot_rows(&db, path, "thread_items", &["thread_id"], &ids, &mut blob).unwrap();
         assert_ne!(original, blob);
     }
 }

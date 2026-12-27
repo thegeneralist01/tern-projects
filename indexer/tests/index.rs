@@ -664,17 +664,17 @@ fn opencode_v2_indexes_v2_store_and_prefers_v2_over_v1() {
              time_created INTEGER, time_updated INTEGER, time_archived INTEGER
          );
          CREATE TABLE session_message(
-             id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, data TEXT
+             id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT
          );
          CREATE TABLE session_part(
              message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, data TEXT
          );
          INSERT INTO session_v2 VALUES('ses_v2',NULL,'V2 chat','/work/v2','{\"id\":\"m1\",\"providerID\":\"p\"}',1000,2000,NULL);
-         INSERT INTO session_message VALUES('u1','ses_v2','user',0,'{\"text\":\"First question about orbit\"}');
-         INSERT INTO session_message VALUES('a1','ses_v2','assistant',1,'{\"content\":[]}');
+         INSERT INTO session_message VALUES('u1','ses_v2','user',0,1000,'{\"text\":\"First question about orbit\"}');
+         INSERT INTO session_message VALUES('a1','ses_v2','assistant',1,1001,'{\"content\":[]}');
          INSERT INTO session_part VALUES('a1','ses_v2',0,'text','{\"type\":\"text\",\"text\":\"First answer from v2\"}');
-         INSERT INTO session_message VALUES('a2','ses_v2','assistant',2,'{\"content\":[{\"type\":\"text\",\"text\":\"Inline fallback answer\"}]}');
-         INSERT INTO session_message VALUES('s1','ses_v2','synthetic',3,'{\"text\":\"synthetic note\"}');
+         INSERT INTO session_message VALUES('a2','ses_v2','assistant',2,1002,'{\"content\":[{\"type\":\"text\",\"text\":\"Inline fallback answer\"}]}');
+         INSERT INTO session_message VALUES('s1','ses_v2','synthetic',3,1003,'{\"text\":\"synthetic note\"}');
          INSERT INTO session_v2 VALUES('ses_child','ses_v2','Child','/work/v2',NULL,1000,2000,NULL);
          INSERT INTO session_v2 VALUES('ses_archived',NULL,'Archived','/work/v2',NULL,1000,2000,3000);",
     ).unwrap();
@@ -698,7 +698,7 @@ fn opencode_v2_indexes_v2_store_and_prefers_v2_over_v1() {
     assert_eq!(chat["title"], "V2 chat");
     assert_eq!(chat["cwd"], "/work/v2");
     assert_eq!(chat["model"], "m1");
-    assert_eq!(chat["messages"], 2);
+    assert_eq!(chat["messages"], 3);
     assert_eq!(chat["last_assistant"], "Inline fallback answer");
     assert_eq!(chat["resume"]["argv"], serde_json::json!(["opencode", "--session", "ses_v2"]));
     for term in ["orbit", "First answer from v2", "Inline fallback answer"] {
@@ -715,4 +715,237 @@ fn opencode_v2_indexes_v2_store_and_prefers_v2_over_v1() {
             .is_empty(),
         "synthetic v2 messages are not chat text"
     );
+}
+
+
+#[test]
+fn opencode_v2_counts_messages_by_id_and_appends_inline_after_parts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let db = home.join("index.sqlite");
+    let store = home.join(".local/share/opencode");
+    std::fs::create_dir_all(&store).unwrap();
+    let conn = rusqlite::Connection::open(store.join("opencode.db")).unwrap();
+    conn.execute_batch(
+        r#"CREATE TABLE session_v2(
+             id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, model TEXT,
+             time_created INTEGER, time_updated INTEGER, time_archived INTEGER
+         );
+         CREATE TABLE session_message(
+             id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT
+         );
+         CREATE TABLE session_part(
+             message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, data TEXT
+         );
+         INSERT INTO session_v2 VALUES('ses_count',NULL,'Counting chat','/work/count','{"id":"m1"}',1000,4000,NULL);
+         INSERT INTO session_message VALUES('u1','ses_count','user',0,1000,'{"text":"first user prompt"}');
+         INSERT INTO session_message VALUES('u2','ses_count','user',1,1001,'{"text":"second user prompt"}');
+         INSERT INTO session_message VALUES('a1','ses_count','assistant',2,1002,'{"content":[{"type":"text","text":"inline after parts"}]}');
+         INSERT INTO session_part VALUES('a1','ses_count',0,'text','{"type":"text","text":"part one"}');
+         INSERT INTO session_part VALUES('a1','ses_count',1,'text','{"type":"text","text":"part two"}');
+         INSERT INTO session_message VALUES('a2','ses_count','assistant',3,1003,'{"content":[{"type":"text","text":"second assistant"}]}');"#,
+    ).unwrap();
+
+    let result = run_cmd(&db, home, &["index"]);
+    assert_eq!(result["errors"], serde_json::json!([]), "index errors: {result}");
+    let sessions = run_cmd(&db, home, &["query"]);
+    let list = sessions["sessions"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "expected one chat: {sessions}");
+    let chat = &list[0];
+    assert_eq!(chat["messages"], 4, "consecutive same-role messages count separately: {chat}");
+    assert_eq!(chat["last_assistant"], "second assistant");
+    for term in [
+        "first user prompt",
+        "second user prompt",
+        "part one",
+        "part two",
+        "inline after parts",
+        "second assistant",
+    ] {
+        let hit = run_cmd(&db, home, &["query", "--q", term]);
+        assert_eq!(
+            hit["sessions"][0]["uid"], "opencode:ses_count",
+            "search for {term}: {hit}"
+        );
+    }
+}
+
+#[test]
+fn opencode_v2_recovers_mixed_store_history_only_when_v2_is_incomplete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let db = home.join("index.sqlite");
+    let store = home.join(".local/share/opencode");
+    std::fs::create_dir_all(&store).unwrap();
+    let conn = rusqlite::Connection::open(store.join("opencode.db")).unwrap();
+    conn.execute_batch(
+        r#"CREATE TABLE session_v2(
+             id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, model TEXT,
+             time_created INTEGER, time_updated INTEGER, time_archived INTEGER
+         );
+         CREATE TABLE session_message(
+             id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT
+         );
+         CREATE TABLE session_part(
+             message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, data TEXT
+         );
+         CREATE TABLE session(
+             id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, model TEXT,
+             time_created INTEGER, time_updated INTEGER, time_archived INTEGER
+         );
+         CREATE TABLE message(id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);
+         CREATE TABLE part(id TEXT PRIMARY KEY, session_id TEXT, message_id TEXT, data TEXT);
+
+         INSERT INTO session_v2 VALUES('ses_incomplete',NULL,'Incomplete v2','/work/mixed','{"id":"m1"}',1000,5000,NULL);
+         INSERT INTO session_message VALUES('u1','ses_incomplete','user',0,1000,'{"text":"mixed v2 prompt"}');
+         INSERT INTO session VALUES('ses_incomplete',NULL,'Incomplete v2','/work/mixed','{"id":"m1"}',1000,5000,NULL);
+         INSERT INTO message VALUES('u1','ses_incomplete',1000,'{"role":"user"}');
+         INSERT INTO part VALUES('p-u1','ses_incomplete','u1','{"type":"text","text":"mixed v2 prompt"}');
+         INSERT INTO message VALUES('a1','ses_incomplete',1001,'{"role":"assistant"}');
+         INSERT INTO part VALUES('p-a1','ses_incomplete','a1','{"type":"text","text":"legacy assistant answer"}');
+         INSERT INTO message VALUES('u2','ses_incomplete',1002,'{"role":"user"}');
+         INSERT INTO part VALUES('p-u2','ses_incomplete','u2','{"type":"text","text":"legacy follow up"}');
+         INSERT INTO message VALUES('a2','ses_incomplete',1003,'{"role":"assistant"}');
+         INSERT INTO part VALUES('p-a2','ses_incomplete','a2','{"type":"text","text":"second legacy answer"}');
+
+         INSERT INTO session_v2 VALUES('ses_empty',NULL,'Empty v2','/work/empty','{"id":"m1"}',2000,6000,NULL);
+         INSERT INTO session VALUES('ses_empty',NULL,'Empty v2','/work/empty','{"id":"m1"}',2000,6000,NULL);
+         INSERT INTO message VALUES('e1','ses_empty',2000,'{"role":"user"}');
+         INSERT INTO part VALUES('p-e1','ses_empty','e1','{"type":"text","text":"empty v2 prompt"}');
+         INSERT INTO message VALUES('e2','ses_empty',2001,'{"role":"assistant"}');
+         INSERT INTO part VALUES('p-e2','ses_empty','e2','{"type":"text","text":"empty v1 answer"}');
+
+         INSERT INTO session_v2 VALUES('ses_complete',NULL,'Complete v2','/work/complete','{"id":"m1"}',3000,7000,NULL);
+         INSERT INTO session_message VALUES('u3','ses_complete','user',0,3000,'{"text":"complete v2 prompt"}');
+         INSERT INTO session_message VALUES('a3','ses_complete','assistant',1,3001,'{"content":[{"type":"text","text":"v2 assistant wins"}]}');
+         INSERT INTO session VALUES('ses_complete',NULL,'Complete v2','/work/complete','{"id":"m1"}',3000,7000,NULL);
+         INSERT INTO message VALUES('u3','ses_complete',3000,'{"role":"user"}');
+         INSERT INTO part VALUES('p-u3','ses_complete','u3','{"type":"text","text":"stale v2 prompt"}');
+         INSERT INTO message VALUES('a3','ses_complete',3001,'{"role":"assistant"}');
+         INSERT INTO part VALUES('p-a3','ses_complete','a3','{"type":"text","text":"stale v1 answer"}');
+         INSERT INTO message VALUES('c1','ses_complete',3002,'{"role":"assistant"}');
+         INSERT INTO part VALUES('p-c1','ses_complete','c1','{"type":"text","text":"frozen compaction summary"}');"#,
+    ).unwrap();
+
+    let result = run_cmd(&db, home, &["index"]);
+    assert_eq!(result["errors"], serde_json::json!([]), "index errors: {result}");
+    let sessions = run_cmd(&db, home, &["query"]);
+    let list = sessions["sessions"].as_array().unwrap();
+    assert_eq!(list.len(), 3, "expected all three v2 chats: {sessions}");
+    let find = |uid: &str| {
+        list.iter()
+            .find(|chat| chat["uid"] == uid)
+            .unwrap_or_else(|| panic!("missing {uid}: {sessions}"))
+    };
+    let incomplete = find("opencode:ses_incomplete");
+    assert_eq!(incomplete["messages"], 4, "legacy assistant/user rows are recovered: {incomplete}");
+    assert_eq!(incomplete["last_assistant"], "second legacy answer");
+    let empty = find("opencode:ses_empty");
+    assert_eq!(empty["messages"], 2, "a v2 session with no v2 rows uses frozen history: {empty}");
+    assert_eq!(empty["last_assistant"], "empty v1 answer");
+    let complete = find("opencode:ses_complete");
+    assert_eq!(complete["messages"], 2, "complete v2 history stays v2-only: {complete}");
+    assert_eq!(complete["last_assistant"], "v2 assistant wins");
+    for term in ["legacy assistant answer", "legacy follow up"] {
+        let hit = run_cmd(&db, home, &["query", "--q", term]);
+        assert_eq!(hit["sessions"][0]["uid"], "opencode:ses_incomplete", "search {term}: {hit}");
+    }
+    for term in ["empty v1 answer", "stale", "frozen compaction summary"] {
+        let hit = run_cmd(&db, home, &["query", "--q", term]);
+        let expected = if term == "empty v1 answer" { 1 } else { 0 };
+        assert_eq!(
+            hit["sessions"].as_array().unwrap().len(),
+            expected,
+            "search {term}: {hit}"
+        );
+    }
+}
+
+#[test]
+fn opencode_v1_counts_consecutive_messages_by_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let db = home.join("index.sqlite");
+    let store = home.join(".local/share/opencode");
+    std::fs::create_dir_all(&store).unwrap();
+    let conn = rusqlite::Connection::open(store.join("opencode.db")).unwrap();
+    conn.execute_batch(
+        r#"CREATE TABLE session(
+             id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, model TEXT,
+             time_created INTEGER, time_updated INTEGER, time_archived INTEGER
+         );
+         CREATE TABLE message(id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);
+         CREATE TABLE part(id TEXT PRIMARY KEY, session_id TEXT, message_id TEXT, data TEXT);
+         INSERT INTO session VALUES('ses_v1',NULL,'V1 counting','/work/v1','{"id":"m1"}',1000,4000,NULL);
+         INSERT INTO message VALUES('u1','ses_v1',1000,'{"role":"user"}');
+         INSERT INTO part VALUES('p-u1','ses_v1','u1','{"type":"text","text":"first v1 prompt"}');
+         INSERT INTO message VALUES('u2','ses_v1',1001,'{"role":"user"}');
+         INSERT INTO part VALUES('p-u2','ses_v1','u2','{"type":"text","text":"second v1 prompt"}');
+         INSERT INTO message VALUES('a1','ses_v1',1002,'{"role":"assistant"}');
+         INSERT INTO part VALUES('p-a1-1','ses_v1','a1','{"type":"text","text":"v1 part one"}');
+         INSERT INTO part VALUES('p-a1-2','ses_v1','a1','{"type":"text","text":"v1 part two"}');
+         INSERT INTO message VALUES('a2','ses_v1',1003,'{"role":"assistant"}');
+         INSERT INTO part VALUES('p-a2','ses_v1','a2','{"type":"text","text":"second v1 answer"}');"#,
+    ).unwrap();
+
+    let result = run_cmd(&db, home, &["index"]);
+    assert_eq!(result["errors"], serde_json::json!([]), "index errors: {result}");
+    let sessions = run_cmd(&db, home, &["query"]);
+    let chat = &sessions["sessions"][0];
+    assert_eq!(chat["messages"], 4, "consecutive v1 messages count separately: {chat}");
+    assert_eq!(chat["last_assistant"], "second v1 answer");
+}
+
+
+#[test]
+fn opencode_reindexes_cached_rows_when_parser_revision_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let db = home.join("index.sqlite");
+    let store = home.join(".local/share/opencode");
+    std::fs::create_dir_all(&store).unwrap();
+    let conn = rusqlite::Connection::open(store.join("opencode.db")).unwrap();
+    conn.execute_batch(
+        r#"CREATE TABLE session_v2(
+             id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, model TEXT,
+             time_created INTEGER, time_updated INTEGER, time_archived INTEGER
+         );
+         CREATE TABLE session_message(
+             id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT
+         );
+         CREATE TABLE session_part(
+             message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, data TEXT
+         );
+         INSERT INTO session_v2 VALUES('ses_rev',NULL,'Revision chat','/work/rev','{"id":"m1"}',1000,2000,NULL);
+         INSERT INTO session_message VALUES('u1','ses_rev','user',0,1000,'{"text":"revision prompt"}');
+         INSERT INTO session_message VALUES('a1','ses_rev','assistant',1,1001,'{"content":[{"type":"text","text":"fresh answer"}]}');"#,
+    ).unwrap();
+    run_cmd(&db, home, &["index"]);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE sessions SET messages=99,last_assistant='stale' WHERE uid='opencode:ses_rev'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE sources SET version='2000' WHERE source='opencode:ses_rev'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let result = run_cmd(&db, home, &["index"]);
+    assert_eq!(result["errors"], serde_json::json!([]), "index errors: {result}");
+    let sessions = run_cmd(&db, home, &["query"]);
+    let chat = &sessions["sessions"][0];
+    assert_eq!(chat["messages"], 2);
+    assert_eq!(chat["last_assistant"], "fresh answer");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let version: String = conn
+        .query_row("SELECT version FROM sources WHERE source='opencode:ses_rev'", [], |r| r.get(0))
+        .unwrap();
+    assert!(version.ends_with(":2"), "source version records parser revision: {version}");
+    drop(conn);
+    let second = run_cmd(&db, home, &["index"]);
+    assert_eq!(second["changed"], 0, "unchanged source with current revision is skipped: {second}");
 }
