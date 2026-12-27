@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- **OpenCode v2 history and deletion follow-ups**: mixed v1/v2 stores recover legacy history when the v2 session has no assistant rows or user text, message counts use message IDs instead of role adjacency, and v2 assistant text follows OpenCode's `withParts` order (session parts then inline content). OpenCode source versions include a parser revision so existing index rows refresh even when the OpenCode timestamp is unchanged. Permanent deletion now snapshots and verifies OpenCode v2 session-owned tables (`session_inbox`, instructions, blob refs, codemode repl, jobs, and optional asset/blob-ref-v2 tables) when present, not only the three core tables. Fixes [#39](https://github.com/thegeneralist01/tern-projects/issues/39).
+
 ## [0.2.35] — 2026-12-27
 
 ### Fixed
