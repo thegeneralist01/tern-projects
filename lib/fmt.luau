@@ -41,20 +41,65 @@ function fmt.plural(n: number, one: string, many: string?): string
 end
 
 local home_dir: string? = nil
--- A path as people type it: the home directory as ~, macOS /private/{tmp,var} aliases unwrapped.
+local function is_windows(): boolean
+	return type(tern) == "table" and tern.runtime ~= nil and tern.runtime.os == "windows"
+end
+local function looks_windows_path(p: string): boolean
+	return string.match(p, "^%a:[\\/]") ~= nil or string.sub(p, 1, 2) == "\\\\"
+end
+local function trim_sep(p: string): string
+	return (string.gsub(p, "[\\/]+$", ""))
+end
+local function path_key(p: string): string
+	local out = trim_sep(p)
+	if is_windows() then return string.lower((string.gsub(out, "/", "\\"))) end
+	return out
+end
+
+-- A path as people type it: the home directory as ~, macOS /private/{tmp,var} aliases unwrapped,
+-- and local Windows paths with backslashes.
 function fmt.path(p: string): string
-	if home_dir == nil then home_dir = tern.getenv("HOME") or "" end
+	local win = is_windows()
+	if home_dir == nil then
+		home_dir = if win then (tern.getenv("USERPROFILE") or tern.getenv("HOME") or "") else (tern.getenv("HOME") or "")
+	end
 	local h = home_dir :: string
 	local out = p
-	for _, alias in {"/tmp", "/var"} do
-		local real = "/private" .. alias
-		if out == real or string.sub(out, 1, #real + 1) == real .. "/" then out = string.sub(out, 9); break end
+	if win and looks_windows_path(out) then
+		out = (string.gsub(out, "/", "\\"))
+		local hw = trim_sep((string.gsub(h, "/", "\\")))
+		if #hw > 1 and string.match(hw, "^%a:$") == nil then
+			local lower_out, lower_home = string.lower(out), string.lower(hw)
+			if lower_out == lower_home then return "~" end
+			if string.sub(lower_out, 1, #lower_home + 1) == lower_home .. "\\" then
+				return "~" .. string.sub(out, #hw + 1)
+			end
+		end
+		return out
+	end
+	if not win then
+		for _, alias in {"/tmp", "/var"} do
+			local real = "/private" .. alias
+			if out == real or string.sub(out, 1, #real + 1) == real .. "/" then out = string.sub(out, 9); break end
+		end
 	end
 	if h ~= "" and h ~= "/" then
-		if out == h then return "~" end
-		if string.sub(out, 1, #h + 1) == h .. "/" then return "~" .. string.sub(out, #h + 1) end
+		local hp = trim_sep(h)
+		if hp ~= "" and string.match(hp, "^%a:$") == nil then
+			if out == hp then return "~" end
+			if string.sub(out, 1, #hp + 1) == hp .. "/" then return "~" .. string.sub(out, #hp + 1) end
+		end
 	end
 	return out
+end
+
+-- Whether two paths name the same local folder for project-editor decisions.
+function fmt.same_path(a: string, b: string): boolean
+	return path_key(a) == path_key(b)
+end
+
+function fmt.sep(): string
+	return if is_windows() then "\\" else "/"
 end
 
 function fmt.basename(p: string): string

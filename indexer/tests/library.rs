@@ -1089,3 +1089,35 @@ fn scoped_recents_hide_ignored_sources_before_the_cap() {
     assert!(all.iter().all(|uid| !uid.starts_with("omp:sub")));
     assert_eq!(all.first().map(String::as_str), Some("omp:other2"));
 }
+
+#[cfg(windows)]
+#[test]
+fn discovered_groups_windows_separator_spellings_of_one_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let db = temp.path().join("index.sqlite");
+    let app = home.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let forward = PathBuf::from(app.to_string_lossy().replace('\\', "/"));
+    seed(&home, "forward", &forward, 200);
+    seed(&home, "backward", &app, 100);
+    run(&db, &home, &["index"]);
+    let discovered = library(
+        &db,
+        &home,
+        json!({"op":"snapshot","view":"discovered","per":25,"recent":15}),
+    );
+    let groups = discovered["projects"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "{discovered}");
+    assert_eq!(groups[0]["root"], forward.to_string_lossy().as_ref());
+    assert_eq!(groups[0]["label"], "app");
+    assert_eq!(groups[0]["count"], 2);
+    assert_eq!(uids(&groups[0]["sessions"]), ["omp:forward", "omp:backward"]);
+    let search = run(
+        &db,
+        &home,
+        &["query", "--scope", "repository", "--cwd", app.to_str().unwrap(), "--limit", "10", "--q", ""],
+    );
+    assert_eq!(uids(&search["sessions"]), ["omp:forward", "omp:backward"]);
+    assert_eq!(scoped_recents(&db, &home, Some(&app)), ["omp:forward", "omp:backward"]);
+}

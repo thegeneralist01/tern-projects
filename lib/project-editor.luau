@@ -65,9 +65,16 @@ function editor.valid(d: any): boolean
 	return string.match(d.name.text, "%S") ~= nil and #d.folders > 0
 end
 
+function editor.has_folder(d: any, path: string): boolean
+	for _, folder in d.folders do
+		if fmt.same_path(folder, path) then return true end
+	end
+	return false
+end
+
 -- Adds a folder, naming an unnamed draft after its first folder.
 function editor.add_folder(d: any, path: string)
-	if not table.find(d.folders, path) then table.insert(d.folders, path) end
+	if not editor.has_folder(d, path) then table.insert(d.folders, path) end
 	if not d.name_touched and not string.match(d.name.text, "%S") then
 		local _, remote_path = remote_parts(path)
 		tf.set(d.name, fmt.basename(remote_path or fmt.path(path)))
@@ -196,7 +203,8 @@ function editor.view(d: any, busy: boolean): any
 		if host then remote_count += 1 end
 		local missing = d.missing and d.missing[path]
 		local icon = if host then "server" elseif missing then "warn" elseif i == 1 then "folder-open" else "folder"
-		local title = if host then i18n.t("editor.remote_folder_title", "Remote folder on {host}: {path}", { host = host, path = tostring(remote_path) }) elseif missing then i18n.t("editor.missing_folder_title", "{path} — Folder not found", { path = path }) else path
+		local shown_path = fmt.path(path)
+		local title = if host then i18n.t("editor.remote_folder_title", "Remote folder on {host}: {path}", { host = host, path = tostring(remote_path) }) elseif missing then i18n.t("editor.missing_folder_title", "{path} — Folder not found", { path = shown_path }) else shown_path
 		local kids: {any} = {
 			ui.node("icon", {name = icon, tone = if missing then "warning" else nil, title = if missing then i18n.t("editor.folder_not_found", "Folder not found") elseif host then i18n.t("editor.remote_folder_short", "Remote folder") else nil}),
 			ui.node("text", {text = folder_text(path), truncate = "middle", title = title, role = "tern-projects.path", grow = 1}),
@@ -284,9 +292,9 @@ end
 -- Splits field text into the folder it names and the partial name typed after it.
 function editor.split(text: string): (string?, string)
 	if text == "" then return nil, "" end
-	if string.sub(text, -1) == "/" then return (if #text > 1 then string.sub(text, 1, -2) else "/"), "" end
-	local dir, base = string.match(text, "^(.*)/([^/]*)$")
+	local dir, base = string.match(text, "^(.*)[/\\]([^/\\]*)$")
 	if dir == nil then return nil, text end
+	if base == "" and string.match(text, "^%a:[\\/]$") then return text, "" end
 	return (if dir == "" then "/" else dir), base :: string
 end
 
@@ -316,7 +324,7 @@ function editor.sync_browser(d: any)
 		local name = string.lower(entry.name)
 		local prefix = q == "" or string.sub(name, 1, #q) == q
 		if prefix or string.find(name, q, 1, true) then
-			table.insert(matches, {id = "dir:" .. entry.path, label = entry.name, icon = "folder", tone = if string.sub(entry.name, 1, 1) == "." then "muted" else nil, detail = if table.find(d.folders, entry.path) then i18n.t("editor.browser_in_project", "In project") else nil, data = entry, prefix = prefix})
+			table.insert(matches, {id = "dir:" .. entry.path, label = entry.name, icon = "folder", tone = if string.sub(entry.name, 1, 1) == "." then "muted" else nil, detail = if editor.has_folder(d, entry.path) then i18n.t("editor.browser_in_project", "In project") else nil, data = entry, prefix = prefix})
 		end
 	end
 	table.sort(matches, function(a, b)
@@ -342,7 +350,7 @@ function editor.sync_browser(d: any)
 	local sel = picker.selected_item(p)
 	local target = if sel and sel.data then sel.data.path else nil
 	b.target = if b.busy or b.error then nil else target
-	local exists = b.target ~= nil and table.find(d.folders, b.target) ~= nil
+	local exists = b.target ~= nil and editor.has_folder(d, b.target)
 	local name = if b.target then fmt.basename(fmt.path(b.target)) else nil
 	p.actions = {
 		{id = "close", label = if d.launch_only then i18n.t("common.cancel", "Cancel") else i18n.t("common.back", "Back"), keys = {"esc"}},
@@ -359,12 +367,12 @@ function editor.browser_key(d: any, k: Key): (boolean, string?, string?)
 	if b.busy and (k.name == "enter" or k.name == "tab") then return true, nil, nil end
 	if k.name == "enter" and (k.meta or k.ctrl) then
 		editor.sync_browser(d)
-		return true, if b.target and not table.find(d.folders, b.target) then "add" else nil, nil
+		return true, if b.target and not editor.has_folder(d, b.target) then "add" else nil, nil
 	end
 	if k.name == "enter" or k.name == "tab" then
 		local it = picker.selected_item(p)
 		if it and it.data and it.data.use then
-			if k.name == "enter" and not table.find(d.folders, it.data.path) then return true, "add", nil end
+			if k.name == "enter" and not editor.has_folder(d, it.data.path) then return true, "add", nil end
 			return true, nil, nil
 		end
 		if it and it.data and it.data.parent then return true, "open", it.data.path end

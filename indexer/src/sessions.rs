@@ -151,6 +151,18 @@ fn scope_roots(scope: &str, cwd: &str, home: &str) -> (&'static str, Vec<String>
     let column = if workspace { "s.worktree_root" } else { "s.project_root" };
     (column, roots)
 }
+/// Local path spelling used for folder-scope comparisons: Windows paths are
+/// case-insensitive and may mix `/` and `\` across harnesses.
+fn scope_key(path: &str) -> String {
+    #[cfg(windows)]
+    {
+        path.replace('/', "\\").to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_owned()
+    }
+}
 pub fn query(db_path: &Path, home: &str, q: Query<'_>) -> Result<Value> {
     page(q.limit, q.offset)?;
     anyhow::ensure!(
@@ -184,8 +196,10 @@ pub fn query(db_path: &Path, home: &str, q: Query<'_>) -> Result<Value> {
     if q.scope != "all" {
         conditions.push("s.host=''".into());
         let (column, roots) = scope_roots(q.scope, q.cwd, home);
+        #[cfg(windows)]
+        let column = format!("replace({column}, '/', '\\') COLLATE NOCASE");
         conditions.push(format!("{column} IN ({})", vec!["?"; roots.len()].join(",")));
-        values.extend(roots.into_iter().map(SqlValue::from));
+        values.extend(roots.into_iter().map(|root| SqlValue::from(scope_key(&root))));
     }
     if q.project_id.is_some() {
         joins.push_str(" JOIN project_members pm ON pm.uid=s.uid ");
@@ -263,10 +277,20 @@ fn projection(
     let sessions = visible(&conn, home)?;
     // `recent_cwd` keeps only chats started where Search's Worktree scope would find them.
     // Ignored sources are already absent from `sessions`, so they stay hidden here too.
-    let recent_roots = recent_cwd.map(|cwd| scope_roots("workspace", cwd, home).1);
+    let recent_roots = recent_cwd.map(|cwd| {
+        scope_roots("workspace", cwd, home)
+            .1
+            .into_iter()
+            .map(|root| scope_key(&root))
+            .collect::<Vec<_>>()
+    });
     let recents: Vec<_> = sessions
         .iter()
-        .filter(|s| recent_roots.as_ref().is_none_or(|roots| s.host.is_empty() && roots.contains(&s.worktree_root)))
+        .filter(|s| {
+            recent_roots.as_ref().is_none_or(|roots| {
+                s.host.is_empty() && roots.contains(&scope_key(&s.worktree_root))
+            })
+        })
         .take(recent as usize)
         .collect();
     let pinned = rows(
@@ -318,8 +342,17 @@ fn projection(
     } else {
         let mut groups: Vec<Value> = Vec::new();
         let mut positions = std::collections::HashMap::new();
+        // Same local folder can be spelled with either separator (OpenCode records
+        // forward slashes on Windows). Group by its canonical comparison key while
+        // keeping the first session's spelling as the displayed root.
+        let mut group_keys = std::collections::HashMap::new();
         for s in &sessions {
-            let pos=*positions.entry((s.host.as_str(), s.project_root.as_str())).or_insert_with(|| {
+            let key_root = if s.host.is_empty() {
+                group_keys.entry(s.project_root.clone()).or_insert_with(|| library::path_key(&s.project_root)).clone()
+            } else {
+                s.project_root.clone()
+            };
+            let pos=*positions.entry((s.host.as_str(), key_root)).or_insert_with(|| {
                 let pos=groups.len(); groups.push(json!({"root":s.project_root,"host":s.host,"label":s.project_label,"count":0,"updated_ms":s.updated_ms,"sessions":[]})); pos
             });
             let g = &mut groups[pos];

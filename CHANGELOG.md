@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- **Windows path normalization**: local paths are grouped and compared by normalized identity on Windows, so discovered folders no longer split by `/` vs `\` or case, repository/worktree search scopes and Recents "This folder" match across separator spellings, project labels use either separator, and the GUI renders local Windows paths with backslashes without duplicating folders in the project editor. Fixes [#41](https://github.com/thegeneralist01/tern-projects/issues/41).
+
 ## [0.2.36] — 2026-12-27
 
 ### Fixed

@@ -69,7 +69,7 @@ local function display_path(path: string, budget: number): string
 		if not next then break end
 		rest = next
 	end
-	return "…/" .. rest
+	return "…" .. fmt.sep() .. rest
 end
 
 -- Recents scope: a plugin-level memory of the choice (a reopened panel has no saved state)
@@ -1016,7 +1016,7 @@ local function browse(s: any, path: string?, opts: any?)
 			if o.filter then b.filter = o.filter else
 				b.filter = ""
 				local shown = fmt.path(data.path)
-				tf.set(b.picker.query, if string.sub(shown, -1) == "/" then shown else shown .. "/")
+				tf.set(b.picker.query, if string.sub(shown, -1) == fmt.sep() then shown else shown .. fmt.sep())
 			end
 		end
 		editor.sync_browser(d)
@@ -1090,7 +1090,7 @@ local function browser_intent(s: any, intent: string?, value: string?)
 			start_launch(s, d.choose_harness == true)
 			return
 		end
-		if table.find(d.folders, target) then return end
+		if editor.has_folder(d, target) then return end
 		editor.add_folder(d, target)
 		d.browser = nil; d.focus = "add-folder"
 		s.cx:render(); focus_editor_field(s)
@@ -1244,7 +1244,7 @@ function builders.new_chat_items(s: any, suggested: string?): {any}
 	local status_by_host = remote_status_map(s)
 	local items: {any} = {}
 	if type(suggested) == "string" and suggested ~= "" then
-		table.insert(items, {id = "suggested", label = i18n.t("panel.bar.this_folder", "This folder"), detail = fmt.path(suggested), title = suggested, icon = "folder", group = i18n.t("panel.picker.local_group", "Local"), data = {cwd = suggested}})
+		table.insert(items, {id = "suggested", label = i18n.t("panel.bar.this_folder", "This folder"), detail = fmt.path(suggested), title = fmt.path(suggested), icon = "folder", group = i18n.t("panel.picker.local_group", "Local"), data = {cwd = suggested}})
 	end
 	table.insert(items, {
 		id = "local", label = if type(suggested) == "string" and suggested ~= "" then i18n.t("panel.picker.choose_another_folder", "Choose another folder…") else i18n.t("panel.picker.choose_folder", "Choose a folder…"),
@@ -1643,7 +1643,7 @@ end
 function builders.ignored_items(list: {any}): {any}
 	local items = {}
 	for _, rule in list or {} do
-		table.insert(items, {id = rule.path, label = rule.path, title = rule.path, mono = true, icon = "folder", detail = i18n.t("panel.ignored.rule_detail", "Includes subfolders and worktrees")})
+		table.insert(items, {id = rule.path, label = fmt.path(rule.path), title = fmt.path(rule.path), mono = true, icon = "folder", detail = i18n.t("panel.ignored.rule_detail", "Includes subfolders and worktrees")})
 	end
 	return items
 end
@@ -1690,7 +1690,7 @@ function builders.launch_confirm_spec(s: any, plan: any, harness: string, api_ha
 		elseif not string.match(w, " will open the primary folder only%.") then table.insert(notes, w) end
 	end
 	local function folder_row(path: string, icon: string, tag: any?, title: string?): any
-		local kids: {any} = {ui.node("icon", {name = icon, tone = if icon == "warn" then "warning" else nil}), ui.node("text", {text = display_path(path, math.max(18, (s.cols or 44) - 20)), truncate = "start", grow = 1, title = title or path, role = "tern-projects.path"})}
+		local kids: {any} = {ui.node("icon", {name = icon, tone = if icon == "warn" then "warning" else nil}), ui.node("text", {text = display_path(path, math.max(18, (s.cols or 44) - 20)), truncate = "start", grow = 1, title = title or fmt.path(path), role = "tern-projects.path"})}
 		if tag then table.insert(kids, tag) end
 		return ui.el("div", {class = "tp-folder" .. (if icon == "folder-open" then " primary" else " omitted")}, kids)
 	end
@@ -2012,10 +2012,11 @@ local function confirm_rematch_chats(s: any, p: any)
 	builders.refresh_confirm_locale(s, s.confirm)
 end
 function builders.ignore_confirm_body(path: string): {any}
+	local shown = fmt.path(path)
 	return {
 		ui.el("div", {class = "tp-subject"}, {
 			ui.node("icon", {name = "folder"}),
-			ui.el("div", {class = "tp-subject-t"}, {ui.node("text", {text = path, lines = 3, title = path, role = "tern-projects.path"})}),
+			ui.el("div", {class = "tp-subject-t"}, {ui.node("text", {text = shown, lines = 3, title = shown, role = "tern-projects.path"})}),
 		}),
 		c.note(i18n.t("panel.ignored.confirm_body_1", "Chats started in this folder or any of its subfolders, including its worktrees, are hidden from Projects, Recents, Pinned, Search and counts, now and in future.")),
 		c.note(i18n.t("panel.ignored.confirm_body_2", "Nothing is deleted or moved. Chats, projects, pins and archive state stay as they are.")),
@@ -2068,7 +2069,7 @@ function builders.delete_confirm_content(s: any, chat: any, data: any?, preview_
 			local lines = {}
 			for i, t in targets do
 				if i > 4 then table.insert(lines, ui.node("text", {text = i18n.t("panel.delete.more_files", "+ {count} more", { count = #targets - 4 }), role = "tern-projects.more-line"})); break end
-				table.insert(lines, ui.node("text", {text = fmt.path(t), truncate = "start", title = t, role = "tern-projects.path"}))
+				table.insert(lines, ui.node("text", {text = fmt.path(t), truncate = "start", title = fmt.path(t), role = "tern-projects.path"}))
 			end
 			table.insert(body, ui.el("div", {class = "tp-targets"}, lines))
 		end
@@ -2433,7 +2434,7 @@ local function picker_action(s: any, act: string?)
 					local d = s.editor
 					if d then
 						local folder = "ssh://" .. host .. tostring(path)
-						if table.find(d.folders, folder) then toast(s, "info", i18n.t("panel.remote.already_in_project", "Already in project"), folder)
+						if editor.has_folder(d, folder) then toast(s, "info", i18n.t("panel.remote.already_in_project", "Already in project"), folder)
 						else editor.add_folder(d, folder) end
 						s.picker = nil
 						d.focus = "add-folder"
@@ -3153,10 +3154,10 @@ local function list_view(s: any): any
 				else
 					props.detail = folder_detail
 				end
-				local title_text = r.root or ""
+				local title_text = fmt.path(r.root or "")
 				if s.view == "mine" then
 					local lines = {}
-					for _, f in r.folders or {} do table.insert(lines, if is_remote_folder(f) then remote_folder_label(f) else f) end
+					for _, f in r.folders or {} do table.insert(lines, if is_remote_folder(f) then remote_folder_label(f) else fmt.path(f)) end
 					title_text = table.concat(lines, "\n")
 				elseif remote_host ~= "" then
 					title_text = "@" .. remote_host .. " · " .. tostring(r.root)
@@ -3447,7 +3448,7 @@ local function dock_view(s: any): any?
 		if r.pinned then table.insert(heading, ui.el("span", {class = "tp-pin", title = i18n.t("panel.pin.pinned", "Pinned"), aria = i18n.t("panel.pin.pinned", "Pinned")}, {ui.node("icon", {name = "pin"})})) end
 		table.insert(kids, ui.el("div", {class = "tp-dock-h"}, heading))
 		table.insert(kids, ui.node("text", {text = meta, truncate = "end", role = "tern-projects.dock-meta"}))
-		local where = {ui.node("text", {text = display_path(r.cwd or "", math.max(18, (s.cols or 44) - 12)), truncate = "start", grow = 1, title = r.cwd, role = "tern-projects.dock-path"})}
+		local where = {ui.node("text", {text = display_path(r.cwd or "", math.max(18, (s.cols or 44) - 12)), truncate = "start", grow = 1, title = fmt.path(r.cwd or ""), role = "tern-projects.dock-path"})}
 		if type(r.branch) == "string" and r.branch ~= "" then table.insert(where, ui.node("text", {text = "⎇ " .. r.branch, title = r.branch, truncate = "end", role = "tern-projects.dock-branch"})) end
 		table.insert(kids, ui.el("div", {class = "tp-dock-where"}, where))
 		if type(r.last_assistant) == "string" and r.last_assistant ~= "" then
@@ -3470,7 +3471,9 @@ local function dock_view(s: any): any?
 		if r.updated_ms and (r.count or 0) > 0 then meta ..= " · " .. fmt.age(r.updated_ms) end
 		table.insert(kids, ui.node("text", {text = meta, truncate = "end", role = "tern-projects.dock-meta"}))
 		if folders[1] then
-			local paths = {ui.node("text", {text = display_path(folders[1], math.max(18, (s.cols or 44) - 12)), truncate = "start", grow = 1, title = table.concat(folders, "\n"), role = "tern-projects.dock-path"})}
+			local titles = {}
+			for _, f in folders do table.insert(titles, if is_remote_folder(f) then remote_folder_label(f) else fmt.path(f)) end
+			local paths = {ui.node("text", {text = display_path(folders[1], math.max(18, (s.cols or 44) - 12)), truncate = "start", grow = 1, title = table.concat(titles, "\n"), role = "tern-projects.dock-path"})}
 			if #folders > 1 then table.insert(paths, ui.node("text", {text = i18n.t("panel.dock.more_folders", "+{count} more", { count = #folders - 1 }), role = "tern-projects.dock-more"})) end
 			table.insert(kids, ui.el("div", {class = "tp-dock-where"}, paths))
 		end

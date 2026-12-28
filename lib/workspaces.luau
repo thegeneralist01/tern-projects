@@ -83,7 +83,7 @@ local function note_paths(title: string, paths: {any}): {any}
 	local kids: {any} = {c.label(title, tostring(#paths))}
 	if #paths == 0 then table.insert(kids, c.note(i18n.t("common.none", "None"))) end
 	for i, item in paths do
-		local text = if type(item) == "string" then item else tostring(item.path) .. (if item.reason then " · " .. item.reason else "")
+		local text = if type(item) == "string" then fmt.path(item) else fmt.path(tostring(item.path)) .. (if item.reason then " · " .. item.reason else "")
 		table.insert(kids, ui.node("text", {key = title .. ":" .. tostring(i), text = text, lines = 2, role = "tern-projects.workspace-path"}))
 	end
 	return kids
@@ -682,7 +682,7 @@ function M.view(s: any): {any}
 			local group = sources[source]
 			local prefix = "unassigned:" .. source .. ":"
 			table.insert(rows, ui.el("div", {key = "synthetic:" .. prefix .. "source", class = "tp-ws-source"}, {
-				ui.node("text", {text = fmt.path(group.source), title = group.source, lines = 3, role = "tern-projects.workspace-path"}),
+				ui.node("text", {text = fmt.path(group.source), title = fmt.path(group.source), lines = 3, role = "tern-projects.workspace-path"}),
 			}))
 			row("synthetic:" .. prefix .. "add", i18n.t("workspaces.add_as_project", "Add as project"), group.source, "add-project", group.source, "plus", 0)
 			checkout_rows(prefix, group.checkouts)
