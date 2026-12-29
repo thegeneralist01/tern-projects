@@ -651,6 +651,107 @@ fn agy_reindexes_when_existing_chunk_text_or_offsets_change_in_place() {
 }
 
 #[test]
+fn codex_rollout_without_state_indexes_assistant_replies() {
+    check_codex_rollout(false);
+}
+
+#[test]
+fn codex_rollout_with_state_but_no_history_indexes_assistant_replies() {
+    check_codex_rollout(true);
+}
+
+fn check_codex_rollout(with_state: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let db = home.join("index.sqlite");
+    let store = home.join(".codex/sessions");
+    std::fs::create_dir_all(&store).unwrap();
+    let path = store.join("rollout-probe.jsonl");
+    std::fs::write(&path, r#"{"type":"session_meta","payload":{"id":"probe","cwd":"/example"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"quartzrequests"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","output":[{"type":"output_text","text":"legacyreply"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"mixedreply"}],"output":[{"type":"output_text","text":"mixedreply"},{"type":"output_text","text":"ignoredcopy"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"cobaltanswers"},{"type":"output_text","text":"parttwo"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"progressnote"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[],"output":[{"type":"output_text","text":"fallbacknote"}]}}
+"#).unwrap();
+
+    let (id, old_version) = if with_state {
+        build_codex_db(home);
+        // The thread has a rollout, but no matching rows in thread_history.
+        let state = rusqlite::Connection::open(home.join(".codex/state_5.sqlite")).unwrap();
+        state.execute(
+            "UPDATE threads SET id='db-thread', rollout_path=?1, updated_at_ms=2000 WHERE id='codex-thread-1'",
+            [path.to_str().unwrap()],
+        ).unwrap();
+        ("db-thread", "2000".to_string())
+    } else {
+        let meta = path.metadata().unwrap();
+        let mtime = meta
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        ("probe", format!("{}:{}", mtime.as_millis(), meta.len()))
+    };
+    let uid = format!("codex:{id}");
+    let first = run_cmd(&db, home, &["index"]);
+    assert_eq!(first["errors"], serde_json::json!([]), "{first}");
+    let result = run_cmd(&db, home, &["query", "--q", "cobaltanswers"]);
+    let chat = &result["sessions"][0];
+    assert_eq!(chat["uid"], uid, "{result}");
+    assert_eq!(
+        chat["resume"]["argv"],
+        serde_json::json!(["codex", "resume", id])
+    );
+    assert_eq!(chat["messages"], 4);
+    assert_eq!(chat["last_assistant"], "cobaltanswers parttwo");
+    for term in [
+        "quartzrequests",
+        "legacyreply",
+        "mixedreply",
+        "progressnote",
+        "fallbacknote",
+    ] {
+        let hit = run_cmd(&db, home, &["query", "--q", term]);
+        assert_eq!(hit["sessions"][0]["uid"], uid, "search for {term}: {hit}");
+    }
+
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let body: String = conn
+        .query_row("SELECT body FROM sessions_fts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(body.matches("mixedreply").count(), 1);
+    assert!(!body.contains("ignoredcopy"));
+
+    // Simulate a pre-fix index without touching the underlying rollout or thread.
+    assert_eq!(
+        conn.execute(
+            "UPDATE sources SET version=?1 WHERE agent='codex'",
+            [old_version]
+        )
+        .unwrap(),
+        1
+    );
+    conn.execute("UPDATE sessions SET messages=1, last_assistant=''", [])
+        .unwrap();
+    conn.execute("UPDATE sessions_fts SET body='quartzrequests'", [])
+        .unwrap();
+    drop(conn);
+    let refresh = run_cmd(&db, home, &["index"]);
+    assert_eq!(refresh["errors"], serde_json::json!([]), "{refresh}");
+    assert_eq!(refresh["changed"], 1, "{refresh}");
+    let refreshed = run_cmd(&db, home, &["query", "--q", "cobaltanswers"]);
+    assert_eq!(refreshed["sessions"][0]["uid"], uid);
+    assert_eq!(refreshed["sessions"][0]["messages"], 4);
+    assert_eq!(
+        refreshed["sessions"][0]["last_assistant"],
+        "cobaltanswers parttwo"
+    );
+    assert_eq!(run_cmd(&db, home, &["index"])["changed"], 0);
+}
+
+#[test]
 fn opencode_v2_indexes_v2_store_and_prefers_v2_over_v1() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
