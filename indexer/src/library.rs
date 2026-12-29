@@ -893,6 +893,10 @@ fn normalized(path: &str) -> PathBuf {
         path
     }
 }
+/// Canonical comparison key for a local path, matching project folder rules.
+pub fn path_key(path: &str) -> String {
+    normalized(path).to_string_lossy().into_owned()
+}
 /// `path` with symlinks resolved, so aliases such as /tmp and /private/tmp agree.
 pub fn resolved(path: &str) -> PathBuf {
     std::fs::canonicalize(path).map(plain_path).unwrap_or_else(|_| {

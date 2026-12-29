@@ -245,6 +245,9 @@ check(modules.i18n.plural("panel.bar.chat_count", 1, "{count} chat", "{count} ch
 check(modules.i18n.plural("panel.bar.chat_count", 3, "{count} chat", "{count} chats") == "3 chats", "fallback pluralizes")
 check(modules.fmt.age(os.time() * 1000 - 5000) == "now", "fmt.age fallback now")
 check(modules.fmt.ago(os.time() * 1000 - 120000) == "2 minutes ago", "fmt.ago fallback minutes")
+check(modules.fmt.path("C:/Users/me/app") == "C:\\Users\\me\\app", "fmt.path renders Windows paths with backslashes")
+check(modules.fmt.sep() == "\\", "fmt.sep is backslash on Windows")
+check(modules.fmt.same_path("C:/Users/me/app", "c:\\users\\me\\app"), "fmt.same_path ignores Windows case and separators")
 check(modules["sidebar-view"].live_state({state = "working", since = os.time() - 5}, os.time()).text == "Working 5s", "sidebar-view fallback working")
 
 -- 2. Active tern.i18n with zh-Hans

@@ -105,5 +105,18 @@ pub fn project_label(root: &str, home: &str) -> String {
         return "~".to_string();
     }
     // basename
-    root.rsplit('/').next().unwrap_or(root).to_string()
+    root.rsplit(['/', '\\']).next().unwrap_or(root).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::project_label;
+
+    #[test]
+    fn project_label_splits_both_path_separators() {
+        assert_eq!(project_label("/srv/work/app", ""), "app");
+        assert_eq!(project_label(r"D:\work\app", ""), "app");
+        assert_eq!(project_label("D:/work/app", ""), "app");
+        assert_eq!(project_label("", ""), "No project");
+    }
 }
