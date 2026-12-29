@@ -7,6 +7,9 @@ use super::Adapter;
 
 pub struct CodexAdapter;
 
+/// Reparse unchanged threads and rollout files when the adapter's output changes.
+const CACHE_REVISION: &str = "2";
+
 impl Adapter for CodexAdapter {
     fn agent(&self) -> &'static str { "codex" }
 
@@ -49,7 +52,7 @@ impl Adapter for CodexAdapter {
             .flatten()
             .map(|(id, updated_ms)| Candidate {
                 source: format!("codex:{id}"),
-                version: updated_ms.to_string(),
+                version: format!("{updated_ms}:{CACHE_REVISION}"),
             })
             .collect();
         Ok(out)
@@ -59,7 +62,7 @@ impl Adapter for CodexAdapter {
         let id = c.source.strip_prefix("codex:").unwrap_or(&c.source);
 
         // Check for rollout-only source (from rollout_candidates).
-        if id.starts_with('/') || id.starts_with('~') {
+        if id.starts_with('/') || id.starts_with('~') || Path::new(id).is_absolute() {
             return parse_rollout_file(id, id);
         }
 
@@ -283,7 +286,7 @@ fn collect_rollouts(dir: &Path, out: &mut Vec<Candidate>) -> anyhow::Result<()> 
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis())
                 .unwrap_or(0);
-            let version = format!("{}:{}", mtime, meta.len());
+            let version = format!("{mtime}:{}:{CACHE_REVISION}", meta.len());
             let source = format!("codex:{}", p.display());
             out.push(Candidate { source, version });
         }
@@ -304,6 +307,36 @@ fn parse_rollout_file(source_id: &str, path_str: &str) -> anyhow::Result<Option<
     }
     let content = std::fs::read_to_string(path)?;
     parse_rollout_items_str(source_id, &content, path)
+}
+
+fn push_rollout_assistant(
+    payload: &serde_json::Value,
+    body_parts: &mut Vec<String>,
+    last_assistant: &mut String,
+    messages: &mut i64,
+) {
+    // Older rollouts use output. Take only the first field with usable text.
+    for field in ["content", "output"] {
+        let Some(parts) = payload.get(field).and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let text = parts
+            .iter()
+            .filter(|part| part.get("type").and_then(|t| t.as_str()) == Some("output_text"))
+            .filter_map(|part| part.get("text").and_then(|t| t.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if text.trim().is_empty() {
+            continue;
+        }
+        // Match thread_history: commentary is searchable but isn't a reply.
+        if payload.get("phase").and_then(|p| p.as_str()) != Some("commentary") {
+            *last_assistant = one_line(&text, 300);
+            *messages += 1;
+        }
+        body_parts.push(text);
+        break;
+    }
 }
 
 fn parse_rollout_items(path_str: &str) -> anyhow::Result<(i64, String, String, String)> {
@@ -335,19 +368,7 @@ fn parse_rollout_items(path_str: &str) -> anyhow::Result<(i64, String, String, S
                 messages += 1;
             }
         } else if role == "assistant" {
-            let parts: Vec<&str> = payload.get("output")
-                .and_then(|o| o.as_array())
-                .map(|arr| arr.iter()
-                    .filter(|i| i.get("type").and_then(|t| t.as_str()) == Some("output_text"))
-                    .filter_map(|i| i.get("text").and_then(|t| t.as_str()))
-                    .collect())
-                .unwrap_or_default();
-            let text = parts.join("\n");
-            if !text.is_empty() {
-                last_assistant = one_line(&text, 300);
-                body_parts.push(text);
-                messages += 1;
-            }
+            push_rollout_assistant(payload, &mut body_parts, &mut last_assistant, &mut messages);
         }
     }
     Ok((messages, first_user, last_assistant, body_parts.join("\n")))
@@ -404,18 +425,7 @@ fn parse_rollout_items_str(source_id: &str, content: &str, _path: &Path) -> anyh
                     messages += 1;
                 }
             } else if role == "assistant" {
-                let text: String = payload.get("output")
-                    .and_then(|o| o.as_array())
-                    .map(|arr| arr.iter()
-                        .filter(|i| i.get("type").and_then(|t| t.as_str()) == Some("output_text"))
-                        .filter_map(|i| i.get("text").and_then(|t| t.as_str()))
-                        .collect::<Vec<_>>().join("\n"))
-                    .unwrap_or_default();
-                if !text.is_empty() {
-                    last_assistant = one_line(&text, 300);
-                    body_parts.push(text);
-                    messages += 1;
-                }
+                push_rollout_assistant(payload, &mut body_parts, &mut last_assistant, &mut messages);
             }
         }
     }
