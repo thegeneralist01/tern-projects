@@ -1121,3 +1121,23 @@ fn discovered_groups_windows_separator_spellings_of_one_folder() {
     assert_eq!(uids(&search["sessions"]), ["omp:forward", "omp:backward"]);
     assert_eq!(scoped_recents(&db, &home, Some(&app)), ["omp:forward", "omp:backward"]);
 }
+
+#[cfg(windows)]
+#[test]
+fn scoped_queries_match_windows_paths_with_non_ascii_uppercase() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let db = temp.path().join("index.sqlite");
+    let folder = home.join("Élodie").join("app");
+    std::fs::create_dir_all(&folder).unwrap();
+    let forward = PathBuf::from(folder.to_string_lossy().replace('\\', "/"));
+    seed(&home, "accent", &forward, 200);
+    run(&db, &home, &["index"]);
+    let search = run(
+        &db,
+        &home,
+        &["query", "--scope", "repository", "--cwd", folder.to_str().unwrap(), "--limit", "10", "--q", ""],
+    );
+    assert_eq!(uids(&search["sessions"]), ["omp:accent"], "{search}");
+    assert_eq!(scoped_recents(&db, &home, Some(&folder)), ["omp:accent"]);
+}

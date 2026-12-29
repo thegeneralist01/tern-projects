@@ -151,16 +151,30 @@ fn scope_roots(scope: &str, cwd: &str, home: &str) -> (&'static str, Vec<String>
     let column = if workspace { "s.worktree_root" } else { "s.project_root" };
     (column, roots)
 }
-/// Local path spelling used for folder-scope comparisons: Windows paths are
-/// case-insensitive and may mix `/` and `\` across harnesses.
+/// Local path spelling used for folder-scope comparisons: Windows paths may
+/// mix `/` and `\` across harnesses. Case folding is left to SQLite's
+/// `COLLATE NOCASE` in the query, so non-ASCII spellings still match exactly.
 fn scope_key(path: &str) -> String {
     #[cfg(windows)]
     {
-        path.replace('/', "\\").to_lowercase()
+        path.replace('/', "\\")
     }
     #[cfg(not(windows))]
     {
         path.to_owned()
+    }
+}
+
+/// Case-folded local key for Rust-side folder comparisons (Recents).
+fn scope_case_key(path: &str) -> String {
+    let key = scope_key(path);
+    #[cfg(windows)]
+    {
+        key.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        key
     }
 }
 pub fn query(db_path: &Path, home: &str, q: Query<'_>) -> Result<Value> {
@@ -281,14 +295,14 @@ fn projection(
         scope_roots("workspace", cwd, home)
             .1
             .into_iter()
-            .map(|root| scope_key(&root))
+            .map(|root| scope_case_key(&root))
             .collect::<Vec<_>>()
     });
     let recents: Vec<_> = sessions
         .iter()
         .filter(|s| {
             recent_roots.as_ref().is_none_or(|roots| {
-                s.host.is_empty() && roots.contains(&scope_key(&s.worktree_root))
+                s.host.is_empty() && roots.contains(&scope_case_key(&s.worktree_root))
             })
         })
         .take(recent as usize)
