@@ -2,10 +2,12 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
-## Unreleased
+## [0.2.37] — 2026-12-29
 
 ### Fixed
 - **Windows path normalization**: local paths are grouped and compared by normalized identity on Windows, so discovered folders no longer split by `/` vs `\` or case, repository/worktree search scopes and Recents "This folder" match across separator spellings, project labels use either separator, and the GUI renders local Windows paths with backslashes without duplicating folders in the project editor. Fixes [#41](https://github.com/thegeneralist01/tern-projects/issues/41).
+- **Codex rollout assistant replies**: Codex chats indexed from rollout files now read assistant replies from `payload.content` (`output_text`) as well as the older `payload.output`; commentary stays searchable without counting as a reply, Windows rollout-only paths are recognized, and a Codex cache revision refreshes existing entries once. Fixes [#43](https://github.com/thegeneralist01/tern-projects/issues/43).
+- Thanks to [@ElderOrb](https://github.com/ElderOrb) for [PR #42](https://github.com/thegeneralist01/tern-projects/pull/42) and [@Anarki247](https://github.com/Anarki247) for [PR #44](https://github.com/thegeneralist01/tern-projects/pull/44).
 
 ## [0.2.36] — 2026-12-27
 
