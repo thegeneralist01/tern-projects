@@ -116,7 +116,7 @@ function backend.ensure(cb: (string?, string?) -> ())
 	end
 	local envPath = table.concat(pathEntries, pathSep)
 	local function compile(env: { [string]: string }?)
-		local started, err = pcall(tern.process.run, { cargo, "build", "--release", "--locked", "--manifest-path", tern.plugin.dir .. "/indexer/Cargo.toml", "--target-dir", root }, { timeout_ms = 1200000, env = env }, function(result)
+		local started, err = pcall(tern.process.run, { cargo, "build", "--release", "--locked", "--manifest-path", tern.plugin.dir .. "/indexer/Cargo.toml", "--target-dir", root }, { timeout_ms = 1200000, env = env, cwd = tern.plugin.data }, function(result)
 			if finished then return end
 			if result.status ~= 0 or result.timed_out then
 				tern.log.error("Cargo build output:\n" .. result.stdout .. result.stderr)
@@ -137,7 +137,7 @@ function backend.ensure(cb: (string?, string?) -> ())
 		if tern.runtime.os ~= "macos" then compile(if envPath ~= "" then { PATH = envPath } else nil); return end
 		-- Keep the SDK and compiler in the selected Apple toolchain, not a mix
 		-- of PATH's cc/linker and a newer Command Line Tools SDK chosen by rustc.
-		tern.process.run({ "/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path" }, { timeout_ms = 10000 }, function(result)
+		tern.process.run({ "/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path" }, { timeout_ms = 10000, cwd = tern.plugin.data }, function(result)
 			if finished then return end
 			local sdk = (result.stdout:gsub("^%s+", ""):gsub("%s+$", ""))
 			if result.status ~= 0 or result.timed_out or sdk == "" then

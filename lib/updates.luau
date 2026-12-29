@@ -400,7 +400,7 @@ local function start_install(target: string, is_auto: boolean)
 	local ok, spawn_error = pcall(function()
 		tern.process.run(
 			{ installer_executable(), "plugin", "install", "github.com/thegeneralist01/tern-projects", "--force" },
-			{ timeout_ms = INSTALL_SECONDS * 1000 }, function(result: any)
+			{ timeout_ms = INSTALL_SECONDS * 1000, cwd = tern.plugin.data }, function(result: any)
 			if finished then return end
 			if result.timed_out then finish(msg("updates.install_timed_out")); return end
 			if result.status ~= 0 then
