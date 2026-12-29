@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- **Windows in-app updates**: plugin child processes (installer, backend CLI, Cargo/xcrun, Tern helper commands and host checks) now run with `cwd = tern.plugin.data` instead of inheriting the plugin directory. Previously the in-app installer started with its working directory inside the plugin directory it replaces, failing on Windows with `os error 32` (used by another process). Fixes [#45](https://github.com/thegeneralist01/tern-projects/issues/45).
+
 ## [0.2.37] — 2026-12-29
 
 ### Fixed

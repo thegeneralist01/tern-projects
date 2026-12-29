@@ -38,7 +38,7 @@ local function spawn(args: { string }, timeout_ms: number, stdin: string?, cb: (
 			if should_start and not should_start() then return end
 			cb(data, err)
 		end
-		local started, startErr = pcall((tern :: any).process.run, argv, { timeout_ms = timeout_ms, stdin = stdin }, function(result: any, _cx: any?)
+		local started, startErr = pcall((tern :: any).process.run, argv, { timeout_ms = timeout_ms, stdin = stdin, cwd = tern.plugin.data }, function(result: any, _cx: any?)
 			if finished then return end
 			if should_start and not should_start() then finish(nil, nil); return end
 			if result.timed_out then

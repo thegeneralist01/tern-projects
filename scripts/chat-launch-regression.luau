@@ -5,6 +5,7 @@ local function fixture()
 	local updates = {tern_executable = function() return "tern" end}
 	local fake: any = {
 		ui = {}, runtime = {os = "macos"},
+		plugin = {data = "/tmp/chat-launch-data"},
 		json = {null = {}, decode = function(value) return value end},
 		pane = {list = function() return {{pane = 42}} end},
 		kv = {get = function(key) return f.claims[key] end, set = function(key, value) f.claims[key] = value end},
@@ -92,6 +93,7 @@ end
 
 local delayed = fixture()
 delayed.start()
+assert(delayed.pending[1].opts.cwd == "/tmp/chat-launch-data", "Plugin CLI children run outside the replaceable plugin directory")
 assert(next(delayed.claims) == nil, "Do not start fallback authorization while the CLI is still running")
 delayed.now = 110
 delayed.reply(-1, "")

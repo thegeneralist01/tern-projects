@@ -511,7 +511,7 @@ local function tailscale_hosts(cb: (any) -> ())
 			if not ok or not exists then try(i + 1); return end
 		end
 		local ran = false
-		local started, err = pcall(tern.process.run, {bin, "status", "--json"}, {timeout_ms = 5000}, function(result)
+		local started, err = pcall(tern.process.run, {bin, "status", "--json"}, {timeout_ms = 5000, cwd = tern.plugin.data}, function(result)
 			ran = true
 			if result.status == 0 and type(result.stdout) == "string" and result.stdout ~= "" then cb(result.stdout)
 			else try(i + 1) end
@@ -1194,7 +1194,7 @@ open_remote_picker = function(s: any, on_added: (() -> ())?)
 	end
 	-- Tern's own saved remote hosts are good suggestions too.
 	local ok, started = pcall(function()
-		tern.process.run({updates.tern_executable(), "remote", "hosts"}, {timeout_ms = 5000}, function(result)
+		tern.process.run({updates.tern_executable(), "remote", "hosts"}, {timeout_ms = 5000, cwd = tern.plugin.data}, function(result)
 			if not live(s) or s.picker ~= p or result.status ~= 0 then return end
 			for line in string.gmatch(result.stdout or "", "[^\r\n]+") do
 				local host = string.match(line, "^%s*(%S+)%s*$")

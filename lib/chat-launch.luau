@@ -10,7 +10,7 @@ function launch.open(pane: number, cwd: string, command: string, placement: Plac
 	local bin = updates.tern_executable()
 	local function run(argv: {string}, cb: (any) -> ())
 		local finished = false
-		local started, err = pcall(tern.process.run, argv, {timeout_ms = 10000}, function(result)
+		local started, err = pcall(tern.process.run, argv, {timeout_ms = 10000, cwd = tern.plugin.data}, function(result)
 			finished = true
 			if not alive() then return end
 			if result.status ~= 0 then fallback(); return end
@@ -35,7 +35,7 @@ function launch.open(pane: number, cwd: string, command: string, placement: Plac
 			local ok, created = pcall(tern.json.decode, result.stdout)
 			-- Success may already have created a pane: never fall back and duplicate it.
 			if not ok or type(created) ~= "table" or type(created.block) ~= "number" then return end
-			pcall(tern.process.run, {bin, "focus", session_id .. "/" .. string.format("%.0f", created.block), "--window", window}, {timeout_ms = 5000}, function() end)
+			pcall(tern.process.run, {bin, "focus", session_id .. "/" .. string.format("%.0f", created.block), "--window", window}, {timeout_ms = 5000, cwd = tern.plugin.data}, function() end)
 		end)
 	end
 	local function with_settings(window: string, session: number, target: number)
