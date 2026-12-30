@@ -85,6 +85,7 @@ cargo clippy --locked --manifest-path indexer/Cargo.toml --all-targets -- -D cli
 cargo test --locked --manifest-path indexer/Cargo.toml
 python3 scripts/check-luau.py
 python3 scripts/test_chat_launch.py
+python3 scripts/test_cli_busy.py
 python3 scripts/test_recents.py
 python3 scripts/test_live_agents.py
 python3 scripts/test_follow_cwd.py

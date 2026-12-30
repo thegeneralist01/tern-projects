@@ -11,6 +11,12 @@ function cli.db(): string
 	return tern.plugin.data .. "/index.sqlite"
 end
 
+-- Every tab's panel shares one index, so two can ask to scan or delete at once. The backend takes
+-- its lock before doing anything, which makes a refused request safe to send again: wait in line.
+local BUSY = "index operation busy"
+local BUSY_DELAY = 500
+local BUSY_RETRIES = 60
+
 -- Spawn the binary with `args` prepended by `{bin, "--db", db}`.
 -- Decodes stdout as JSON and calls cb(data, nil) on success,
 -- or cb(nil, errmsg) on non-zero exit, decode failure, timeout, or a spawn that
@@ -38,30 +44,39 @@ local function spawn(args: { string }, timeout_ms: number, stdin: string?, cb: (
 			if should_start and not should_start() then return end
 			cb(data, err)
 		end
-		local started, startErr = pcall((tern :: any).process.run, argv, { timeout_ms = timeout_ms, stdin = stdin, cwd = tern.plugin.data }, function(result: any, _cx: any?)
-			if finished then return end
-			if should_start and not should_start() then finish(nil, nil); return end
-			if result.timed_out then
-				finish(nil, "timed out")
-				return
+		local function attempt(left: number)
+			local started, startErr = pcall((tern :: any).process.run, argv, { timeout_ms = timeout_ms, stdin = stdin, cwd = tern.plugin.data }, function(result: any, _cx: any?)
+				if finished then return end
+				if should_start and not should_start() then finish(nil, nil); return end
+				if result.timed_out then
+					finish(nil, "timed out")
+					return
+				end
+				if result.status ~= 0 then
+					local msg = result.stderr ~= "" and result.stderr or result.stdout
+					if left > 0 and string.find(msg, BUSY, 1, true) then
+						tern.timer(BUSY_DELAY, function()
+							if should_start and not should_start() then finish(nil, nil) else attempt(left - 1) end
+						end)
+						return
+					end
+					finish(nil, msg ~= "" and msg or ("exit " .. tostring(result.status)))
+					return
+				end
+				local ok, decoded = pcall(tern.json.decode, result.stdout)
+				if not ok then
+					finish(nil, i18n.t("cli.json_decode_error", "JSON decode error: {err}", { err = tostring(decoded) }))
+					return
+				end
+				finish(decoded, nil)
+			end)
+			if not started then
+				-- A synchronous callback that raised already reported; log that instead of reporting twice.
+				if finished then tern.log.error("Project request callback failed: " .. tostring(startErr))
+				else finish(nil, i18n.t("cli.start_failed", "Cannot start project backend: {err}", { err = tostring(startErr) })) end
 			end
-			if result.status ~= 0 then
-				local msg = result.stderr ~= "" and result.stderr or result.stdout
-				finish(nil, msg ~= "" and msg or ("exit " .. tostring(result.status)))
-				return
-			end
-			local ok, decoded = pcall(tern.json.decode, result.stdout)
-			if not ok then
-				finish(nil, i18n.t("cli.json_decode_error", "JSON decode error: {err}", { err = tostring(decoded) }))
-				return
-			end
-			finish(decoded, nil)
-		end)
-		if not started then
-			-- A synchronous callback that raised already reported; log that instead of reporting twice.
-			if finished then tern.log.error("Project request callback failed: " .. tostring(startErr))
-			else finish(nil, i18n.t("cli.start_failed", "Cannot start project backend: {err}", { err = tostring(startErr) })) end
 		end
+		attempt(BUSY_RETRIES)
 	end)
 end
 
