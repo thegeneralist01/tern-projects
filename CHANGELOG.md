@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- **Shared index lock waits**: when another tab's panel is scanning or deleting, requests wait and retry instead of flashing an "Index operation busy" error; a lock still held after about 30 seconds is reported as before. A waiting deletion keeps holding back plugin updates.
+
 ## [0.2.38] — 2026-12-29
 
 ### Fixed
