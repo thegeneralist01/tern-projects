@@ -72,6 +72,8 @@ jobs:
         run: python3 scripts/check-luau.py
       - name: Check localization catalogs and runtime adaptation
         run: python3 scripts/test_i18n.py
+      - name: Check requests wait for the shared index lock
+        run: python3 scripts/test_cli_busy.py
       - name: Check chat launch authorization
         run: python3 scripts/test_chat_launch.py
       - name: Check Recents folder scope
