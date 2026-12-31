@@ -228,6 +228,8 @@
     "browser_go_use": "Use this folder",
     "browser_go_more": "Show more",
     "browser_go_open": "Open folder",
+    "browser_choose": "Browse…",
+    "browser_failed": "Could not open the Windows folder picker. Choose a folder from the list instead.",
     "browser_add_exists": "Already in project",
     "browser_add_launch_named": "Start in “{name}”",
     "browser_add_named": "Add “{name}”",

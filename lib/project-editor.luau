@@ -354,9 +354,16 @@ function editor.sync_browser(d: any)
 	local name = if b.target then fmt.basename(fmt.path(b.target)) else nil
 	p.actions = {
 		{id = "close", label = if d.launch_only then i18n.t("common.cancel", "Cancel") else i18n.t("common.back", "Back"), keys = {"esc"}},
-		{id = "go", label = if sel and sel.data and sel.data.use then i18n.t("editor.browser_go_use", "Use this folder") elseif sel and sel.id == "more" then i18n.t("editor.browser_go_more", "Show more") else i18n.t("editor.browser_go_open", "Open folder"), keys = {"enter"}, disabled = b.busy or b.error ~= nil or not sel},
-		{id = "add", label = if exists then i18n.t("editor.browser_add_exists", "Already in project") elseif name then (if d.launch_only then i18n.t("editor.browser_add_launch_named", "Start in “{name}”", { name = name }) else i18n.t("editor.browser_add_named", "Add “{name}”", { name = name })) else (if d.launch_only then i18n.t("editor.browser_add_launch", "Start here") else i18n.t("editor.browser_add", "Add folder")), keys = {if tern.runtime.os == "macos" then "cmd+enter" else "ctrl+enter"}, primary = true, disabled = (b.target == nil or exists)},
 	}
+	local windows = tern.runtime.os == "windows"
+	if windows then
+		table.insert(p.actions, {id = "choose-folder", label = i18n.t("editor.browser_choose", "Browse…"), disabled = b.picking == true})
+	end
+	-- On narrow Windows sidebars keep one confirmation button, not two.
+	if not windows or (sel and not (sel.data and sel.data.use)) then
+		table.insert(p.actions, {id = "go", label = if sel and sel.data and sel.data.use then i18n.t("editor.browser_go_use", "Use this folder") elseif sel and sel.id == "more" then i18n.t("editor.browser_go_more", "Show more") else i18n.t("editor.browser_go_open", "Open folder"), keys = {"enter"}, disabled = b.busy or b.error ~= nil or not sel})
+	end
+	table.insert(p.actions, {id = "add", label = if exists then i18n.t("editor.browser_add_exists", "Already in project") elseif name and not windows then (if d.launch_only then i18n.t("editor.browser_add_launch_named", "Start in “{name}”", { name = name }) else i18n.t("editor.browser_add_named", "Add “{name}”", { name = name })) else (if d.launch_only then i18n.t("editor.browser_add_launch", "Start here") else i18n.t("editor.browser_add", "Add folder")), keys = {if tern.runtime.os == "macos" then "cmd+enter" else "ctrl+enter"}, primary = true, disabled = (b.target == nil or exists)})
 end
 
 -- Folder picker keys. Returns handled, an intent ("close", "open", "browse", "complete",

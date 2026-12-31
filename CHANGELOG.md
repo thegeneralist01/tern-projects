@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Browse for a folder on Windows**: use **Browse…** in Add folder or New chat to choose a folder with File Explorer’s address bar and shortcuts, then confirm it in Projects. Without a starting path, the list now opens in the current folder or home directory instead of asking you to type one.
+
 ## [0.2.39] — 2026-12-30
 
 ### Fixed

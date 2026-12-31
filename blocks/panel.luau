@@ -999,6 +999,7 @@ local function browse(s: any, path: string?, opts: any?)
 	local o = opts or {}
 	b.gen += 1
 	local gen, text = b.gen, path or b.picker.query.text
+	if text == "" then text = if s.ctx_cwd ~= "" then s.ctx_cwd else "~" end
 	b.busy = true
 	editor.sync_browser(d)
 	cli.request({op = "folders", path = text, cwd = s.ctx_cwd, offset = 0, limit = 100}, function(data, err)
@@ -1079,6 +1080,24 @@ local function browser_intent(s: any, intent: string?, value: string?)
 		s.cx:render(); focus_editor_field(s)
 	elseif intent == "open" or intent == "complete" then browse(s, value)
 	elseif intent == "browse" then browse(s, nil)
+	elseif intent == "choose-folder" then
+		if tern.runtime.os ~= "windows" or b.picking then return end
+		local gen = b.gen
+		b.picking = true
+		editor.sync_browser(d)
+		s.cx:render()
+		cli.request({op = "choose-folder", start = b.listing}, function(data, err)
+			b.picking = false
+			if err then
+				s.cx:toast(i18n.t("editor.browser_failed", "Could not open the Windows folder picker. Choose a folder from the list instead."))
+			elseif data.path and b.gen == gen then
+				b.picker.query_all = false
+				browse(s, data.path)
+				return
+			end
+			editor.sync_browser(d)
+			s.cx:render()
+		end, function() return live(s) and s.editor == d and d.browser == b end)
 	elseif intent == "query" then browser_query(s)
 	elseif intent == "more" then browse_more(s)
 	elseif intent == "add" then
@@ -1110,7 +1129,7 @@ local function editor_intent(s: any, intent: string?, value: string?)
 		local start = nil
 		for _, folder in d.folders do
 			if not is_remote_folder(folder) then
-				start = string.match(folder, "^(.+)/[^/]+/?$") or folder
+				start = string.match(folder, "^(.+[/\\])[^/\\]+[/\\]?$") or folder
 				break
 			end
 		end
@@ -4226,7 +4245,7 @@ local panel: BlockDef<any> = {
 			elseif s.picker and not (s.editor and s.editor.browser) then picker_action(s, act)
 			elseif s.editor then
 				if s.editor.browser then
-					if act == "close" or act == "add" then browser_intent(s, act, nil)
+					if act == "close" or act == "add" or act == "choose-folder" then browser_intent(s, act, nil)
 					elseif act == "go" then local _, intent, v = editor.browser_key(s.editor, {name = "enter"} :: any); browser_intent(s, intent, v)
 					elseif act == "clear" then
 						tf.set(s.editor.browser.picker.query, "")

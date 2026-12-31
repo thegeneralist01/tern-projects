@@ -51,6 +51,10 @@ pub enum Request {
         #[serde(default)]
         custom_commands: Patch<Value>,
     },
+    #[cfg(windows)]
+    ChooseFolder {
+        start: Option<String>,
+    },
     Folders {
         path: String,
         cwd: String,
@@ -823,6 +827,55 @@ pub fn readable_dir(path: &Path) -> Result<PathBuf> {
         .map(plain_path)
         .with_context(|| format!("cannot resolve directory {}", path.display()))
 }
+
+/// Run the Explorer folder picker in its own CLI process, without opening the library.
+#[cfg(windows)]
+pub fn choose_folder(start: Option<&str>) -> Result<Value> {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+        FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    };
+
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            // SAFETY: created only after successful initialization on this thread.
+            unsafe { CoUninitialize() }
+        }
+    }
+
+    // SAFETY: all shell interfaces stay on this STA and drop before the apartment.
+    // The shell allocates the result string; copy it before freeing it exactly once.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED)?;
+        let _apartment = Apartment;
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(
+            dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR,
+        )?;
+        if let Some(start) = start {
+            // A folder removed since the last listing must not prevent browsing elsewhere.
+            if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start), None) {
+                dialog.SetFolder(&folder)?;
+            }
+        }
+        match dialog.Show(HWND::default()) {
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(json!({})),
+            result => result?,
+        }
+        let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let selected = path.to_string();
+        CoTaskMemFree(Some(path.0.cast()));
+        Ok(json!({"path": selected?}))
+    }
+}
+
 pub fn folders(value: &str, cwd: &str, home: &Path, offset: i64, limit: i64) -> Result<Value> {
     anyhow::ensure!(
         offset >= 0 && (1..=100).contains(&limit),
