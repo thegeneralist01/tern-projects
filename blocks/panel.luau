@@ -1088,12 +1088,14 @@ local function browser_intent(s: any, intent: string?, value: string?)
 		s.cx:render()
 		cli.request({op = "choose-folder", start = b.listing}, function(data, err)
 			b.picking = false
-			if err then
-				s.cx:toast(i18n.t("editor.browser_failed", "Could not open the Windows folder picker. Choose a folder from the list instead."))
-			elseif data.path and b.gen == gen then
-				b.picker.query_all = false
-				browse(s, data.path)
-				return
+			if b.gen == gen then
+				if err then
+					toast(s, "error", i18n.t("editor.browser_failed", "Could not open the Windows folder picker. Choose a folder from the list instead."))
+				elseif data.path then
+					b.picker.query_all = false
+					browse(s, data.path)
+					return
+				end
 			end
 			editor.sync_browser(d)
 			s.cx:render()
@@ -1129,7 +1131,7 @@ local function editor_intent(s: any, intent: string?, value: string?)
 		local start = nil
 		for _, folder in d.folders do
 			if not is_remote_folder(folder) then
-				start = string.match(folder, "^(.+[/\\])[^/\\]+[/\\]?$") or folder
+				start = editor.parent(folder) or folder
 				break
 			end
 		end
