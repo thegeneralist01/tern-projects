@@ -88,7 +88,7 @@ fn inspect(home: &Path, chat: &Chat, executable: PathBuf, opencode_v2: bool) -> 
                             home.join(rollout)
                         };
                         if path.try_exists()? {
-                            safe_path(&root, &path, false)?;
+                            let path = checked_rollout(&root, &path)?;
                             stamps.insert(path.clone());
                             p.rollouts.push(path);
                         }
@@ -102,8 +102,7 @@ fn inspect(home: &Path, chat: &Chat, executable: PathBuf, opencode_v2: bool) -> 
             .strip_prefix("codex:")
             .filter(|s| Path::new(s).is_absolute())
         {
-            let path = PathBuf::from(path);
-            safe_path(&root, &path, false)?;
+            let path = checked_rollout(&root, Path::new(path))?;
             stamps.insert(path.clone());
             p.rollouts.push(path);
         }
@@ -311,6 +310,30 @@ fn versioned(name: &str, prefix: &str) -> bool {
         .and_then(|s| s.strip_suffix(".sqlite"))
         .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
 }
+fn checked_rollout(root: &Path, path: &Path) -> Result<PathBuf> {
+    // Codex can store \\?\C:\... while read_dir returns C:\... . Use the
+    // store's spelling for validation, confirmation stamps and deduplication.
+    #[cfg(windows)]
+    if !path.starts_with(root)
+        && matches!(path.components().next(), Some(Component::Prefix(p))
+            if matches!(p.kind(), std::path::Prefix::VerbatimDisk(_)))
+    {
+        // Do not let Win32 normalization hide components or redirect the target.
+        ensure!(
+            !path.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir)),
+            "Non-normalized source path"
+        );
+        let plain = crate::text::plain_path(path.to_path_buf());
+        let checked = safe_path(root, &plain, false)?;
+        ensure!(
+            checked.canonicalize()? == path.canonicalize()?,
+            "Codex rollout changes identity without its verbatim prefix"
+        );
+        return Ok(checked);
+    }
+    safe_path(root, path, false)
+}
+
 fn collect_rollouts(
     root: &Path,
     path: &Path,
@@ -473,10 +496,15 @@ mod tests {
         std::fs::write(&rollout, "synthetic rollout").unwrap();
         let state = Connection::open(root.join("state_5.sqlite")).unwrap();
         state.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE threads(id TEXT PRIMARY KEY,rollout_path TEXT,title TEXT,updated_at_ms INTEGER);").unwrap();
+        // Windows Codex records the verbatim spelling, unlike the directory scan.
+        #[cfg(windows)]
+        let stored = rollout.canonicalize().unwrap();
+        #[cfg(not(windows))]
+        let stored = &rollout;
         state
             .execute(
                 "INSERT INTO threads VALUES(?1,?2,'Target',1)",
-                params![UUID, rollout.to_str().unwrap()],
+                params![UUID, stored.to_str().unwrap()],
             )
             .unwrap();
         state
@@ -558,6 +586,50 @@ mod tests {
             version(home.path(), &reindexed),
             "index source version remains part of confirmation"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_codex_rollout_rejects_siblings_and_traversal() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".codex");
+        std::fs::create_dir_all(root.join("sessions")).unwrap();
+        let sibling = home.path().join(".codex-other");
+        std::fs::create_dir(&sibling).unwrap();
+        let outside = sibling.join("rollout.jsonl");
+        std::fs::write(&outside, "outside").unwrap();
+        assert!(checked_rollout(&root, &outside.canonicalize().unwrap()).is_err());
+
+        let inside = root.join("rollout.jsonl");
+        std::fs::write(&inside, "inside").unwrap();
+        // PathBuf::push on a verbatim path would normalize away the parent.
+        let mut traversal = root.canonicalize().unwrap().into_os_string();
+        traversal.push(r"\sessions\..\rollout.jsonl");
+        assert!(checked_rollout(&root, Path::new(&traversal)).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_codex_rollout_rejects_links_even_within_store() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".codex");
+        let real = root.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("rollout.jsonl"), "inside").unwrap();
+        if let Err(e) = std::os::windows::fs::symlink_dir(&real, root.join("link")) {
+            // Without Developer Mode Windows requires elevation for symlinks.
+            assert_eq!(e.raw_os_error(), Some(1314), "{e}");
+            assert!(Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J", "link", "real"])
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success());
+        }
+        let via_link = root.canonicalize().unwrap().join(r"link\rollout.jsonl");
+        assert!(via_link.is_file());
+        let err = checked_rollout(&root, &via_link).unwrap_err();
+        assert!(err.to_string().contains("Refusing symlink"), "{err}");
     }
 
     #[test]
