@@ -563,8 +563,13 @@ mod tests {
         assert_eq!(original, version(home, &target));
         let manifest = inspected(home, &target);
         assert_eq!(
-            manifest.targets.iter().filter(|target| target.ends_with(".jsonl")).collect::<Vec<_>>(),
-            vec![&rollout.display().to_string()],
+            manifest
+                .targets
+                .iter()
+                .filter(|target| target.ends_with(".jsonl"))
+                .map(Path::new)
+                .collect::<Vec<_>>(),
+            vec![rollout.as_path()],
             "the thread row, indexed source and directory scan contribute one rollout"
         );
         assert_eq!(
