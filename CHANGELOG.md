@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Windows Codex deletion**: Projects now recognizes a valid `\\?\C:\…` rollout path as the same file listed in the Codex session folder, instead of blocking the deletion preview. Fixes [#49](https://github.com/thegeneralist01/tern-projects/issues/49).
+
 ## [0.2.39] — 2026-12-30
 
 ### Fixed
