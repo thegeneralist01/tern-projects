@@ -246,6 +246,7 @@ Thanks to everyone who has contributed to tern-projects.
 <a href="https://github.com/ElderOrb"><img src="docs/contributors/ElderOrb.png" width="48" height="48" alt="@ElderOrb" title="@ElderOrb"></a>
 <a href="https://github.com/Anarki247"><img src="docs/contributors/Anarki247.png" width="48" height="48" alt="@Anarki247" title="@Anarki247"></a>
 <a href="https://github.com/lucasmen9527"><img src="docs/contributors/lucasmen9527.png" width="48" height="48" alt="@lucasmen9527" title="@lucasmen9527"></a>
+<a href="https://github.com/DanielAltamirano"><img src="docs/contributors/DanielAltamirano.png" width="48" height="48" alt="@DanielAltamirano" title="@DanielAltamirano"></a>
 </p>
 
 ---
