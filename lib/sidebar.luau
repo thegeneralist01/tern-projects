@@ -16,8 +16,10 @@ local WIDTH_KEY = "sidebar-width:v1"
 local COLS_PREFIX = "sidebar-cols:v1:"
 local DEFAULT_SHARE = 0.22
 local DEFAULT_COLS = 64
-local MIN_COLS, MAX_COLS = 28, 72
-local MIN_SHARE, MAX_SHARE = 0.14, 0.48
+-- Keep the panel readable and leave room for terminals. A percentage floor
+-- and a column ceiling would cross on wide displays, pinning every width.
+local MIN_COLS = 28
+local MAX_SHARE = 0.48
 local WIDTH_TOLERANCE = 0.006
 
 local closing = false
@@ -31,8 +33,9 @@ local known: {[number]: number} = {}
 local cols_by_panel: {[number]: number} = {}
 local pending_cols: {[number]: number} = {}
 local cols_tries: {[number]: number} = {}
+-- Last layout share we set or the user committed. A different live share
+-- may still be under the pointer, even across several safety ticks.
 local applied_by_panel: {[number]: number} = {}
-local last_cols: number? = nil
 local remote_cols: {[number]: number} = {}
 local remote_pending: {[number]: boolean} = {}
 local follow_soon: (any) -> ()
@@ -43,6 +46,10 @@ local follow_soon: (any) -> ()
 -- open=false or share and jammed the sidebar closed during rapid toggles).
 local DATA_FILE = if tern.plugin and tern.plugin.data then tern.plugin.data .. "/sidebar-window.json" else nil
 local state: any = nil
+
+local function column_width(cols: number): number
+	return math.max(math.floor(cols + 0.5), MIN_COLS)
+end
 
 local function load_state(): any
 	if state then return state end
@@ -61,11 +68,11 @@ local function load_state(): any
 	end
 	if type(s.width) ~= "number" then
 		local ok, value = pcall(tern.kv.get, WIDTH_KEY)
-		if ok and type(value) == "number" then s.width = math.clamp(math.floor(value + 0.5), MIN_COLS, MAX_COLS) end
+		if ok and type(value) == "number" then s.width = column_width(value) end
 	end
 	if type(s.share) ~= "number" then
 		local ok, value = pcall(tern.kv.get, SHARE_KEY)
-		if ok and type(value) == "number" then s.share = math.clamp(value, MIN_SHARE, MAX_SHARE) end
+		if ok and type(value) == "number" and value > 0 then s.share = math.min(value, MAX_SHARE) end
 	end
 	state = s
 	return s
@@ -86,23 +93,23 @@ local function write_open(open: boolean)
 end
 local function read_saved_share(): number?
 	local s = load_state()
-	if type(s.share) == "number" then return math.clamp(s.share, MIN_SHARE, MAX_SHARE) end
+	if type(s.share) == "number" and s.share > 0 then return math.min(s.share, MAX_SHARE) end
 	return nil
 end
 local function read_share(): number
 	return read_saved_share() or DEFAULT_SHARE
 end
 local function write_share(share: number)
-	load_state().share = math.clamp(share, MIN_SHARE, MAX_SHARE)
+	load_state().share = math.min(share, MAX_SHARE)
 	save_state()
 end
 local function read_width(): number?
 	local s = load_state()
-	if type(s.width) == "number" then return math.clamp(math.floor(s.width + 0.5), MIN_COLS, MAX_COLS) end
+	if type(s.width) == "number" then return column_width(s.width) end
 	return nil
 end
 local function write_width(cols: number)
-	load_state().width = math.clamp(math.floor(cols + 0.5), MIN_COLS, MAX_COLS)
+	load_state().width = column_width(cols)
 	save_state()
 end
 local function read_total(): number?
@@ -169,13 +176,13 @@ local function target_share(total: number): number
 		-- Migrate a width the user dragged before column widths were stored.
 		local legacy = read_saved_share()
 		if legacy then
-			cols = math.clamp(math.floor(legacy * total + 0.5), MIN_COLS, MAX_COLS)
+			cols = column_width(legacy * total)
 			write_width(cols)
 		else
 			cols = DEFAULT_COLS
 		end
 	end
-	return math.clamp((cols :: number) / total, MIN_SHARE, MAX_SHARE)
+	return math.min((cols :: number) / total, MAX_SHARE)
 end
 
 -- The window's tab list spans attached machines; a panel lives on the current
@@ -255,8 +262,9 @@ end
 
 -- The panel's share of the tab's width while it is the leftmost pane, the
 -- innermost right split holding it, and that split's own ratio. nil when the
--- panel is not on the left edge.
-local function left_info(cx: any, tab: number, pane: number): (number?, number?, number?)
+-- panel is not on the left edge. For a resize event, only accept splits
+-- that contribute to the panel's width, including outer horizontal splits.
+local function left_info(cx: any, tab: number, pane: number, resized_split: number?): (number?, number?, number?)
 	local layout = cx.session:layout(tab)
 	local node = layout and layout.root
 	if not node then return nil, nil, nil end
@@ -268,7 +276,7 @@ local function left_info(cx: any, tab: number, pane: number): (number?, number?,
 			share = share * r
 			split = node.id
 			own = r
-			if node[1].pane == pane then return share, split, own end
+			if split == resized_split then resized_split = nil end
 			node = node[1]
 		elseif has_pane(node[1], pane) then
 			if node[1].pane == pane then return nil, nil, nil end
@@ -277,7 +285,7 @@ local function left_info(cx: any, tab: number, pane: number): (number?, number?,
 			node = node[2]
 		end
 	end
-	if node and node.pane == pane then return share, split, own end
+	if node and node.pane == pane and resized_split == nil then return share, split, own end
 	return nil, nil, nil
 end
 
@@ -290,30 +298,14 @@ end
 local function set_share(cx: any, tab: number, pane: number, want: number): number?
 	local share, split, own = left_info(cx, tab, pane)
 	if share == nil or split == nil or own == nil then return share end
-	if math.abs(share - want) < 0.002 then return share end
-	local ratio = want * own / share
-	if ratio <= 0 or ratio >= 1 then ratio = want end
-	cx.layout:set_ratio(tab, split, ratio)
-	return left_share(cx, tab, pane) or share
-end
-
-local function remember_width(cx: any, pane: number)
-	local tab = cx.session:tab_of(pane)
-	if tab == nil then return end
-	local share = left_share(cx, tab, pane)
-	local cols = pane_cols_of(cx, pane)
-	local total = panel_total(cols, share)
-	local applied = applied_by_panel[pane]
-	if total then
-		local saved = read_width()
-		local dragged = applied ~= nil and math.abs(share - applied) > WIDTH_TOLERANCE
-		if dragged or (saved == nil and math.abs(share - read_share()) > 0.02) then
-			write_width(cols)
-		end
-		write_share(share)
-	elseif share and share > 0.01 and share < 0.9 then
-		write_share(share)
+	if math.abs(share - want) >= 0.002 then
+		local ratio = want * own / share
+		if ratio <= 0 or ratio >= 1 then ratio = want end
+		cx.layout:set_ratio(tab, split, ratio)
+		share = left_share(cx, tab, pane) or share
 	end
+	applied_by_panel[pane] = share
+	return share
 end
 
 -- Every panel pane in this window, by tab, and the window's pane list. Windows
@@ -449,6 +441,7 @@ local function ensure_panel(cx: any, tab: number, mode: string?, cwd: string?, b
 	if created ~= nil then
 		by_tab[tab] = created
 		known[tab] = created
+		applied_by_panel[created] = left_share(cx, tab, created)
 	end
 	return created
 end
@@ -489,7 +482,6 @@ follow = function(cx: any)
 	local by_tab, all, infos = collect(cx)
 	if not read_open() then
 		if #all > 0 then
-			if by_tab[tab] then remember_width(cx, by_tab[tab]) end
 			close_all(cx, all, false)
 		end
 		last_shown_tab = nil
@@ -513,7 +505,6 @@ follow = function(cx: any)
 			-- still exists and lists no other panel: another client may have replaced it
 			-- (a duplicate cleanup, or a new panel made by another window).
 			if not present[known_pane] and not has_panel[known_tab] and tab_exists(cx, known_tab) then
-				if last_cols then write_width(last_cols) end
 				write_open(false)
 				close_all(cx, all, false)
 				last_shown_tab = nil
@@ -547,13 +538,15 @@ follow = function(cx: any)
 	if panel == nil then return end
 	local replaced = known[tab] ~= nil and known[tab] ~= panel
 	known[tab] = panel
-	-- Keep the shown panel at the saved column width with one ratio write.
+	-- Tern sends split_resized only on release. Don't sample, save or
+	-- correct a moving divider. Returning to the original share sends no event.
 	local share = left_share(cx, tab, panel)
-	if share ~= nil then
+	local applied = applied_by_panel[panel]
+	if share ~= nil and (applied == nil or share == applied) then
+		applied_by_panel[panel] = share
 		local cols = pane_cols_of(cx, panel)
 		local prev_cols = cols_by_panel[panel]
-		if cols then cols_by_panel[panel] = cols; last_cols = cols end
-		local ready = false
+		if cols then cols_by_panel[panel] = cols end
 		local total: number? = nil
 		if cols == nil then
 			-- The panel may mount after the first event; retry briefly so it
@@ -575,7 +568,6 @@ follow = function(cx: any)
 			end)
 		else
 			cols_tries[panel] = nil
-			ready = true
 			if pending_cols[panel] == cols then
 				pending_cols[panel] = nil
 				total = panel_total(cols, share)
@@ -587,37 +579,16 @@ follow = function(cx: any)
 				total = read_total() or panel_total(cols, share)
 			end
 		end
-		if ready then
-			local applied = applied_by_panel[panel]
-			local dragged = applied ~= nil and math.abs(share - applied) > WIDTH_TOLERANCE
-			if share > 0.01 and share < 0.9 and math.abs(share - read_share()) > 0.02 then
-				write_share(share)
-			end
-			if dragged then
-				local new_cols = cols
-				if total then new_cols = math.floor(share * total + 0.5) end
-				write_width(new_cols)
-				applied_by_panel[panel] = share
-				-- A width the user dragged applies to every tab's panel.
+		if total then
+			local target = target_share(total)
+			if math.abs(share - target) > WIDTH_TOLERANCE then
+				write_share(set_share(cx, tab, panel, target) or target)
 				for other_tab, other in by_tab do
-					if other ~= panel then set_share(cx, other_tab, other, share) end
+					if other ~= panel then set_share(cx, other_tab, other, target) end
 				end
-			end
-			if total then
-				local target = target_share(total)
-				if not dragged and math.abs(share - target) > WIDTH_TOLERANCE then
-					local result = set_share(cx, tab, panel, target) or target
-					applied_by_panel[panel] = result
-					write_share(result)
-					for other_tab, other in by_tab do
-						if other ~= panel then set_share(cx, other_tab, other, target) end
-					end
-					tern.timer(150, function(fresh: any)
-						if fresh then follow(fresh) end
-					end)
-				elseif not dragged and (applied == nil or math.abs(share - applied) > WIDTH_TOLERANCE) then
-					applied_by_panel[panel] = share
-				end
+				tern.timer(150, function(fresh: any)
+					if fresh then follow(fresh) end
+				end)
 			end
 		end
 	end
@@ -698,9 +669,7 @@ end
 function M.hide(cx: any)
 	write_open(false)
 	drop_broken(cx)
-	local by_tab, all = collect(cx)
-	local tab = shown_tab(cx)
-	if tab ~= nil and by_tab[tab] then remember_width(cx, by_tab[tab]) end
+	local _, all = collect(cx)
 	close_all(cx, all, true)
 	last_shown_tab = nil
 end
@@ -733,7 +702,31 @@ end
 function M.start()
 	if started then return end
 	started = true
-	for _, name in { "focus", "tab_created", "tab_closed", "pane_created", "pane_closed", "session_ended", "split_resized", "zoom_changed" } do
+	tern.on("split_resized", function(ev: any, cx: any)
+		if not cx then return end
+		local panel = known[ev.tab]
+		if panel then
+			local share = left_info(cx, ev.tab, panel, ev.split)
+			if share then
+				-- Pane padding makes share * total approximate. Prefer the block's
+				-- new cell count unless its resize report still predates the drag.
+				local cols = pane_cols_of(cx, panel)
+				if cols == nil or cols == cols_by_panel[panel] then
+					local total = read_total()
+					if total then cols = share * total end
+				end
+				if cols then write_width(cols) end
+				write_share(share)
+				applied_by_panel[panel] = share
+				local by_tab = collect(cx)
+				for other_tab, other in by_tab do
+					if other ~= panel then set_share(cx, other_tab, other, share) end
+				end
+			end
+		end
+		follow_soon(cx)
+	end)
+	for _, name in { "focus", "tab_created", "tab_closed", "pane_created", "pane_closed", "session_ended", "zoom_changed" } do
 		tern.on(name, function(ev: any, cx: any)
 			if not cx then return end
 			follow_soon(cx)
