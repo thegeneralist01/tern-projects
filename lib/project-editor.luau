@@ -291,17 +291,33 @@ end
 
 -- Splits field text into the folder it names and the partial name typed after it.
 function editor.split(text: string): (string?, string)
-	if text == "" then return nil, "" end
-	local dir, base = string.match(text, "^(.*)[/\\]([^/\\]*)$")
+	local windows = tern.runtime.os == "windows"
+	local dir, base = string.match(text, if windows then "^(.*)[/\\]([^/\\]*)$" else "^(.*)/([^/]*)$")
 	if dir == nil then return nil, text end
-	if base == "" and string.match(text, "^%a:[\\/]$") then return text, "" end
-	return (if dir == "" then "/" else dir), base :: string
+	-- D: is drive-relative on Windows; D:\ is the root, even before a partial name.
+	if dir == "" or (windows and string.match(dir, "^%a:$")) then
+		dir = string.sub(text, 1, #dir + 1)
+	end
+	return dir, base :: string
+end
+
+function editor.parent(path: string): string?
+	local windows = tern.runtime.os == "windows"
+	local trimmed = string.gsub(path, if windows then "[/\\]+$" else "/+$", "")
+	-- A network share root has no browsable parent.
+	if windows and string.match(trimmed, "^[/\\][/\\][^/\\]+[/\\][^/\\]+$") then return nil end
+	local dir = editor.split(trimmed)
+	return dir
 end
 
 -- Whether `dir` (as typed) names the listed folder.
 function editor.is_listing(b: any, dir: string?): boolean
 	if not dir or not b.listing then return false end
-	return dir == b.listing or dir == fmt.path(b.listing)
+	local shown = fmt.path(b.listing)
+	if tern.runtime.os == "windows" then
+		return fmt.same_path(dir, b.listing) or fmt.same_path(dir, shown)
+	end
+	return dir == b.listing or dir == shown
 end
 
 -- Rebuilds picker rows and actions from the browser state.
@@ -354,13 +370,19 @@ function editor.sync_browser(d: any)
 	local name = if b.target then fmt.basename(fmt.path(b.target)) else nil
 	p.actions = {
 		{id = "close", label = if d.launch_only then i18n.t("common.cancel", "Cancel") else i18n.t("common.back", "Back"), keys = {"esc"}},
-		{id = "go", label = if sel and sel.data and sel.data.use then i18n.t("editor.browser_go_use", "Use this folder") elseif sel and sel.id == "more" then i18n.t("editor.browser_go_more", "Show more") else i18n.t("editor.browser_go_open", "Open folder"), keys = {"enter"}, disabled = b.busy or b.error ~= nil or not sel},
-		{id = "add", label = if exists then i18n.t("editor.browser_add_exists", "Already in project") elseif name then (if d.launch_only then i18n.t("editor.browser_add_launch_named", "Start in “{name}”", { name = name }) else i18n.t("editor.browser_add_named", "Add “{name}”", { name = name })) else (if d.launch_only then i18n.t("editor.browser_add_launch", "Start here") else i18n.t("editor.browser_add", "Add folder")), keys = {if tern.runtime.os == "macos" then "cmd+enter" else "ctrl+enter"}, primary = true, disabled = (b.target == nil or exists)},
 	}
+	local windows = tern.runtime.os == "windows"
+	if windows then
+		table.insert(p.actions, {id = "choose-folder", label = i18n.t("editor.browser_choose", "Browse…"), keys = {"ctrl+o"}, disabled = b.picking == true})
+	end
+	-- On narrow Windows sidebars keep one confirmation button, not two.
+	if not windows or (sel and not (sel.data and sel.data.use)) then
+		table.insert(p.actions, {id = "go", label = if sel and sel.data and sel.data.use then i18n.t("editor.browser_go_use", "Use this folder") elseif sel and sel.id == "more" then i18n.t("editor.browser_go_more", "Show more") else i18n.t("editor.browser_go_open", "Open folder"), keys = {"enter"}, disabled = b.busy or b.error ~= nil or not sel})
+	end
+	table.insert(p.actions, {id = "add", label = if exists then i18n.t("editor.browser_add_exists", "Already in project") elseif name and not windows then (if d.launch_only then i18n.t("editor.browser_add_launch_named", "Start in “{name}”", { name = name }) else i18n.t("editor.browser_add_named", "Add “{name}”", { name = name })) else (if d.launch_only then i18n.t("editor.browser_add_launch", "Start here") else i18n.t("editor.browser_add", "Add folder")), keys = {if tern.runtime.os == "macos" then "cmd+enter" else "ctrl+enter"}, primary = true, disabled = (b.target == nil or exists)})
 end
 
--- Folder picker keys. Returns handled, an intent ("close", "open", "browse", "complete",
--- "more", "add", "query") and a path for open/complete.
+-- Folder picker keys. Returns handled, a browser intent, and a path for open/complete.
 function editor.browser_key(d: any, k: Key): (boolean, string?, string?)
 	local b = d.browser
 	local p = b.picker
@@ -385,7 +407,7 @@ function editor.browser_key(d: any, k: Key): (boolean, string?, string?)
 	local handled, intent = picker.key(p, k)
 	if intent == "query" then return true, "query", nil end
 	if intent == "close" then return true, "close", nil end
-	if intent == "add" then return true, "add", nil end
+	if intent == "add" or intent == "choose-folder" then return true, intent, nil end
 	if intent == nil then editor.sync_browser(d) end
 	return handled, nil, nil
 end

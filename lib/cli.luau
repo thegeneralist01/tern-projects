@@ -88,6 +88,7 @@ function cli.request(payload: any, cb: (data: any?, err: string?) -> (), should_
 	local ok, encoded = pcall(tern.json.encode, payload)
 	if not ok then cb(nil, tostring(encoded)); return end
 	local timeouts = {
+		["choose-folder"] = 0, -- The user decides when to close the native dialog.
 		harnesses = 60000,
 		["launch-plan"] = 60000,
 		["delete-preview"] = 120000,

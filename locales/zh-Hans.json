@@ -228,6 +228,8 @@
     "browser_go_use": "使用此文件夹",
     "browser_go_more": "显示更多",
     "browser_go_open": "打开文件夹",
+    "browser_choose": "浏览…",
+    "browser_failed": "无法打开 Windows 文件夹选择器。请从列表中选择文件夹。",
     "browser_add_exists": "已在项目中",
     "browser_add_launch_named": "在 “{name}” 启动",
     "browser_add_named": "添加 “{name}”",

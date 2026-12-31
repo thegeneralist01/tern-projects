@@ -361,6 +361,8 @@ fn run_library(db_path: &Path, home: &Path) -> Result<serde_json::Value> {
         Request::SettingsUpdate { default_harness, icon_style, custom_commands } => {
             library::Library::open(db_path)?.update_settings(default_harness, icon_style, custom_commands)
         }
+        #[cfg(windows)]
+        Request::ChooseFolder { start } => library::choose_folder(start.as_deref()),
         Request::Folders { path, cwd, offset, limit } => library::folders(&path, &cwd, home, offset, limit),
         Request::Harnesses { refresh } => harnesses::list(db_path, home, refresh),
         Request::LaunchPlan { harness, project_id, cwd, primary, custom_command } => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise workspace membership, dialogs, authorization and editor routing without a model."""
+"""Exercise workspace flows and the project folder picker without a model."""
 import argparse
 from pathlib import Path
 import shutil
@@ -28,6 +28,7 @@ local timers, store, launched, links, toasts = {}, {}, {}, {}, {}
 local renders = 0
 local installed, executable_present, poll_state = false, false, "running"
 local settings, launch_error = {}, nil
+local folder_choice, folder_error
 tern = {
     ui = {node = node, el = node, col = function(children) return node("col", nil, children) end, span = function(text, class) return node("span", {text = text, class = class}) end, link = function(text, href, class) return node("span", {text = text, href = href, class = class}) end},
     json = {array = function(value) return value end, null = false, decode = function(value) return value end, encode = function(value) return value end},
@@ -93,6 +94,7 @@ local function settle(index)
             else p.harness .. " --fixture")
         data = {cwd = p.cwd, command = command, warnings = {}}; err = launch_error
     elseif p.op == "folders" then data = {path = p.path}
+    elseif p.op == "choose-folder" then data = {path = folder_choice}; err = folder_error
     elseif p.op == "project-save" then
         local project = {id = tostring(#projects + 1), name = p.name, folders = table.clone(p.folders)}
         table.insert(projects, project)
@@ -591,7 +593,84 @@ end
  sp.picker.selected = "custom:omp-astra"
  action(sp, "choose"); flush()
  check(sp.settings.default_harness == "custom:omp-astra", "choosing a custom command sets it as default")
-print("Workspace frontend: " .. tostring(assertions) .. " assertions passed (no model or network)")
+-- The same panel flow drives both the in-app list and Explorer. Only the shell
+-- dialog and filesystem replies are simulated; drive paths need no Windows runner.
+local function local_folder(s)
+    action(s, "new-chat-anywhere")
+    s.picker.selected = "local"
+    action(s, "choose"); flush()
+    return s.editor.browser
+end
+local function choose_action(b)
+    for _, a in b.picker.actions do if a.id == "choose-folder" then return a end end
+end
+local native = start("projects")
+local b = local_folder(native)
+check(not choose_action(b) and b.listing == native.ctx_cwd, "non-Windows opens the built-in list without an Explorer action")
+action(native, "close")
+tern.runtime.os = "windows"
+native.ctx_cwd = ""
+b = local_folder(native)
+check(b.listing == "~" and choose_action(b), "Windows with no cwd starts at home and offers Explorer")
+
+native.ctx_cwd = [[C:\Work]]
+action(native, "close")
+b = local_folder(native)
+panel.key(native, {name = "o", ctrl = true}, cx)
+check(#pending == 1 and pending[1].payload.start == [[C:\Work]], "Ctrl+O opens Explorer at the listed folder")
+action(native, "choose-folder")
+check(#pending == 1, "repeated Browse cannot open another dialog in this flow")
+local current_text, current_target = b.picker.query.text, b.target
+flush()
+check(b.picker.query.text == current_text and b.target == current_target and not choose_action(b).disabled,
+    "cancellation leaves typed text and the selected folder intact and enables Browse again")
+
+action(native, "choose-folder")
+folder_choice = [[D:\資料]]
+local launches_before = #launched
+flush()
+check(native.editor.browser.target == folder_choice and #launched == launches_before,
+    "a Unicode folder on another drive is selected but not launched by Explorer")
+panel.key(native, {name = "enter", ctrl = true}, cx); flush()
+check(#launched == launches_before + 1 and launched[#launched].cwd == folder_choice,
+    "confirmation starts the new chat in the selected folder")
+
+native.ctx_cwd = [[D:\]]
+b = local_folder(native)
+action(native, "choose-folder")
+panel.key(native, {name = "a", ctrl = true}, cx)
+panel.key(native, {name = "paste", text = [[d:/Doc]]}, cx)
+check(b.picker.query.text == [[d:/Doc]] and b.target == nil and not b.busy,
+    "typing under the same drive root filters the current listing instead of navigating to D:")
+flush()
+check(b.listing == [[D:\]] and b.picker.query.text == [[d:/Doc]],
+    "a late Explorer selection does not replace newer typed input")
+folder_error = "shell unavailable"
+action(native, "choose-folder"); flush()
+check(toasts[#toasts].level == "error" and b.listing == [[D:\]] and not choose_action(b).disabled,
+    "a shell error is reported without disabling manual browsing")
+folder_error = nil
+action(native, "choose-folder")
+action(native, "close")
+b = local_folder(native)
+check(b.listing == [[D:\]], "closing and reopening the browser drops the pending selection")
+
+action(native, "close")
+native.ctx_cwd = [[D:\Project]]
+action(native, "create"); flush()
+action(native, "editor", "browse"); flush()
+check(native.editor.browser.listing == [[D:\]], "Add folder starts beside a project directly under a drive root")
+folder_choice = [[d:\project]]
+action(native, "choose-folder"); flush(); action(native, "add")
+check(native.editor.browser and #native.editor.folders == 1, "Explorer cannot add a differently cased duplicate")
+folder_choice = [[E:\Other]]
+action(native, "choose-folder"); flush()
+check(#native.editor.folders == 1, "Explorer selection does not mutate the draft before confirmation")
+action(native, "add")
+check(not native.editor.browser and native.editor.folders[2] == folder_choice,
+    "Add folder confirmation uses the selected drive")
+
+print("Workspace and folder picker frontend: " .. tostring(assertions) .. " assertions passed (no model or network)")
 '''
     modules = []
     for name in ("i18n", "textfield", "fmt", "input", "ui", "picker", "project-editor", "resume", "chat-launch", "workspaces", "sidebar-view", "panel"):
