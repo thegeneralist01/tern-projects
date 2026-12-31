@@ -2,10 +2,14 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
-## [Unreleased]
+## [0.2.40] — 2026-12-31
+
+### Added
+- **Windows folder picker**: use **Browse…** or **Ctrl+O** in Add folder or New chat to pick a folder with File Explorer, including on another drive. Confirm the folder in Projects before adding it or starting a chat. Manual browsing starts in the current folder or home directory and still works if Explorer fails.
 
 ### Fixed
-- **Windows Codex deletion**: Projects now recognizes a valid `\\?\C:\…` rollout path as the same file listed in the Codex session folder, instead of blocking the deletion preview. Fixes [#49](https://github.com/thegeneralist01/tern-projects/issues/49).
+- **Windows Codex deletion**: Projects now recognizes a valid `\\?\C:\…` rollout even when Windows and Codex spell the home directory differently. The preview lists the rollout once and still refuses paths that escape the store or traverse links. Fixes [#49](https://github.com/thegeneralist01/tern-projects/issues/49).
+- Thanks to [@DanielAltamirano](https://github.com/DanielAltamirano) for [PR #50](https://github.com/thegeneralist01/tern-projects/pull/50) and [PR #51](https://github.com/thegeneralist01/tern-projects/pull/51).
 
 ## [0.2.39] — 2026-12-30
 
