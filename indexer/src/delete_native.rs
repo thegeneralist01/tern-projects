@@ -324,7 +324,18 @@ fn checked_rollout(root: &Path, path: &Path) -> Result<PathBuf> {
             "Non-normalized source path"
         );
         let plain = crate::text::plain_path(path.to_path_buf());
-        let checked = safe_path(root, &plain, false)?;
+        let checked = if plain.starts_with(root) {
+            safe_path(root, &plain, false)?
+        } else {
+            // Canonicalization can also restore the on-disk case of the home
+            // directory. Translate only the trusted store prefix, not any of
+            // the candidate's components, so safe_path still inspects links.
+            let resolved_root = crate::text::plain_path(root.canonicalize()?);
+            let relative = plain.strip_prefix(&resolved_root).with_context(|| {
+                format!("Source path escapes known harness store: {}", path.display())
+            })?;
+            safe_path(root, &root.join(relative), false)?
+        };
         ensure!(
             checked.canonicalize()? == path.canonicalize()?,
             "Codex rollout changes identity without its verbatim prefix"
@@ -488,8 +499,13 @@ mod tests {
 
     #[test]
     fn codex_confirmation_tracks_only_owned_rows_and_exact_rollouts() {
-        let home = tempfile::tempdir().unwrap();
-        let root = home.path().join(".codex");
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        // On Windows a user's home path can also differ from the on-disk case.
+        #[cfg(windows)]
+        std::fs::create_dir(temp.path().join("Home")).unwrap();
+        let home = home.as_path();
+        let root = home.join(".codex");
         let directory = root.join("sessions/2026/10/15");
         std::fs::create_dir_all(&directory).unwrap();
         let rollout = directory.join(format!("rollout-{UUID}.jsonl"));
@@ -521,8 +537,9 @@ mod tests {
                 [UUID],
             )
             .unwrap();
-        let target = chat("codex", UUID);
-        let original = version(home.path(), &target);
+        let mut target = chat("codex", UUID);
+        target.source = format!("codex:{}", stored.display());
+        let original = version(home, &target);
         assert!(
             !original.contains("target content"),
             "confirmation metadata must not disclose transcript bodies"
@@ -543,8 +560,13 @@ mod tests {
         std::fs::write(root.join("unrelated-config"), "other activity").unwrap();
         std::fs::create_dir_all(root.join("sessions/2026/10/16")).unwrap();
         std::fs::write(directory.join("other.jsonl"), "unrelated rollout").unwrap();
-        assert_eq!(original, version(home.path(), &target));
-        let manifest = inspected(home.path(), &target);
+        assert_eq!(original, version(home, &target));
+        let manifest = inspected(home, &target);
+        assert_eq!(
+            manifest.targets.iter().filter(|target| target.ends_with(".jsonl")).collect::<Vec<_>>(),
+            vec![&rollout.display().to_string()],
+            "the thread row, indexed source and directory scan contribute one rollout"
+        );
         assert_eq!(
             manifest.stamps.len(),
             2,
@@ -557,7 +579,7 @@ mod tests {
                 [UUID],
             )
             .unwrap();
-        let row_changed = version(home.path(), &target);
+        let row_changed = version(home, &target);
         assert_ne!(original, row_changed);
         history
             .execute(
@@ -565,10 +587,10 @@ mod tests {
                 [UUID],
             )
             .unwrap();
-        let history_changed = version(home.path(), &target);
+        let history_changed = version(home, &target);
         assert_ne!(row_changed, history_changed);
         std::fs::write(&rollout, "changed synthetic rollout content").unwrap();
-        let rollout_changed = version(home.path(), &target);
+        let rollout_changed = version(home, &target);
         assert_ne!(history_changed, rollout_changed);
         let archived = root.join("archived_sessions");
         std::fs::create_dir(&archived).unwrap();
@@ -577,13 +599,13 @@ mod tests {
             "target archive",
         )
         .unwrap();
-        let archive_changed = version(home.path(), &target);
+        let archive_changed = version(home, &target);
         assert_ne!(rollout_changed, archive_changed);
         let mut reindexed = target;
         reindexed.version = "2".into();
         assert_ne!(
             archive_changed,
-            version(home.path(), &reindexed),
+            version(home, &reindexed),
             "index source version remains part of confirmation"
         );
     }
