@@ -60,7 +60,7 @@ local panes, tabs = {}, {{id = 1, session = 1}, {id = 2, session = 1}, {id = 3, 
 local next_pane, next_split = 100, 1
 local focused = 1
 local events, moves, ratios, created = {}, {}, {}, {}
-local ratio_calls, clamp_ratio = 0, nil
+local clamp_ratio, late_clamps = nil, {}
 local current_host = {id = 0, name = "local", kind = "local", sessions = {1}}
 local block_types = {{kind = PANEL}}
 local sent_messages, toasts, remote_cols_store, remote_panes = {}, {}, {}, {}
@@ -164,11 +164,10 @@ cx = {
     layout = {
         set_ratio = function(_, tab, split, ratio)
             local t = find_tab(tab)
-            ratio_calls += 1
-            if clamp_ratio and ratio < clamp_ratio then ratio = clamp_ratio end
             if not t or not set_ratio_in(t.root, split, ratio) then return false end
             table.insert(ratios, {tab = tab, split = split, ratio = ratio})
             sync_cols(t)
+            if clamp_ratio and ratio < clamp_ratio then late_clamps[tab] = {split = split, ratio = clamp_ratio} end
             return true
         end,
         move = function(_, pane, target, dir)
@@ -241,15 +240,10 @@ local function run_soon()
     while run_timer(0) do count += 1; assert(count < 20, "timer loop") end
 end
 local function run_settle()
-    for _ = 1, 8 do
-        local ran = false
-        local rounds = 0
-        while run_timer(150) do
-            ran = true
-            rounds += 1
-            assert(rounds < 100, "settle timer loop")
-        end
-        if not ran then break end
+    local rounds = 0
+    while run_timer(150) do
+        rounds += 1
+        assert(rounds < 100, "settle timer loop")
     end
 end
 local function take()
@@ -379,6 +373,19 @@ focused = 2
 hooks.focus({pane = 2, tab = 2}, cx); run_soon(); run_settle()
 ratios = {}
 local split2 = tabs[2].root.id
+-- Tern only sends split_resized on release. Pause beyond the safety tick
+-- while still holding the divider, including a width above 72 columns.
+local before_drag = files["/test/sidebar-window.json"]
+for _, share in {0.25, 0.42, 0.30} do
+    tabs[2].root.ratio = share
+    sync_cols(tabs[2])
+    check(run_timer(1200), "a safety tick runs mid-drag")
+    run_settle()
+    hooks.focus({pane = 2, tab = 2}, cx); run_soon(); run_settle()
+    check(run_timer(1200), "the divider can stay held for another tick")
+    check(#ratios == 0 and tabs[2].root.ratio == share, "no tab is resized while the divider is held")
+    check(files["/test/sidebar-window.json"] == before_drag, "intermediate sizes do not change the saved width or total")
+end
 tabs[2].root.ratio = 0.35
 sync_cols(tabs[2])
 hooks.split_resized({tab = 2, split = split2, ratio = 0.35}, cx); run_soon(); run_settle()
@@ -394,6 +401,87 @@ focused = 1
 hooks.focus({pane = 1, tab = 1}, cx); run_soon(); run_settle()
 check(#ratios == 0, "visiting a tab with a stale panel width does not resize it")
 check(#moves == 0, "no move on the stale-width tab switch")
+
+-- A drag back to the starting point has no release event. The background
+-- panel's propagated share is now its baseline, not another pending drag.
+tabs[1].root.ratio = 0.24
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+tabs[1].root.ratio = 0.35
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+check(#ratios == 0 and saved_state().width == 70, "a cancelled drag leaves the committed width intact")
+window_total = 250
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+check(near(tabs[1].root.ratio, 70 / window_total) and near(tabs[2].root.ratio, 70 / window_total),
+    "ordinary window resizing resumes after a cancelled drag")
+window_total = TOTAL
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+-- A one-column release is smaller than the automatic correction tolerance.
+tabs[1].root.ratio = 69 / TOTAL
+hooks.split_resized({tab = 1, split = tabs[1].root.id, ratio = 69 / TOTAL}, cx); run_soon()
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+check(saved_state().width == 69 and near(tabs[2].root.ratio, 69 / TOTAL), "a small release survives a late column report")
+sidebar.hide(cx)
+focused = 1
+sidebar.show(cx, "projects", "/one")
+run_timer(1200); run_settle()
+check(near(tabs[1].root.ratio, 69 / TOTAL) and near(tabs[2].root.ratio, 69 / TOTAL),
+    "both panels reopen at the released width")
+
+-- At 630 columns a 14% minimum would force 88 columns even for a
+-- 71-column preference. Test both sides of the old 72-column ceiling.
+window_total = 630
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+check(near(tabs[1].root.ratio, 69 / window_total), "a wide window preserves the saved column count")
+for _, width in {71, 102, 55, 69} do
+    -- Pane padding and gaps make the measured width differ from the
+    -- previous total times the new ratio, especially after a large drag.
+    local share = (if width == 102 then 100 else width) / window_total
+    ratios = {}
+    tabs[1].root.ratio = share
+    sync_cols(tabs[1])
+    files["/test/sidebar-cols-" .. tabs[1].root[1].pane] = tostring(width)
+    run_timer(1200); run_settle()
+    run_timer(1200); run_settle()
+    check(#ratios == 0 and tabs[1].root.ratio == share, "a stationary hold never restores the old width on a wide display")
+    hooks.split_resized({tab = 1, split = tabs[1].root.id, ratio = share}, cx); run_soon(); run_settle()
+    run_timer(1200); run_settle()
+    check(saved_state().width == width and near(saved_state().share, share), "the released width and share are saved")
+    check(near(tabs[1].root.ratio, share) and near(tabs[2].root.ratio, share), "neither tab snaps back after release")
+end
+window_total = TOTAL
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+
+-- A terminal divider beside the panel is unrelated. An outer divider
+-- containing the panel changes its share even if the inner ratio stays put.
+local extra = cx.layout:split(1, "right", {block = "terminal", args = {}})
+local root = tabs[1].root
+ratios = {}
+root[2].ratio = 0.6
+hooks.split_resized({tab = 1, split = root[2].id, ratio = 0.6}, cx); run_soon(); run_settle()
+check(#ratios == 0 and saved_state().width == 69, "a sibling divider leaves Projects alone")
+local outer = root[2]
+root[2] = outer[1]
+outer[1] = root
+tabs[1].root = outer
+outer.ratio = 0.8
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+check(#ratios == 0, "dragging an outer divider also leaves Projects alone until release")
+hooks.split_resized({tab = 1, split = outer.id, ratio = 0.8}, cx); run_soon(); run_settle()
+check(saved_state().width == 55 and near(tabs[2].root.ratio, 0.8 * 69 / TOTAL),
+    "an outer divider release saves the panel's full share, not the parent ratio")
+cx.layout:close(extra)
+sidebar.hide(cx)
+focused = 1
+sidebar.show(cx, "projects", "/one")
+run_timer(1200); run_settle()
 
 -- Remote host: the panel lives on the remote host, and its width comes from that host's host half.
 current_host = {id = 1, name = "devbox", kind = "remote", sessions = {99}}
@@ -470,28 +558,6 @@ cx.layout:close(b3)
 hooks.pane_closed({pane = b3}, cx); run_soon()
 check(saved_state().open == false and find_pane(a3) == nil, "closing a panel still hides the sidebar and the other tabs' panels")
 
--- Another window sharing the session (Tern Mobile) can clamp the split above the
--- saved width; the window must accept the clamped share and not retry every tick.
-local a_clamp = reset_local()
-local saved_clamp_width = saved_state().width
-local saved_clamp_share = tabs[1].root.ratio
-window_total = 250
-for _, t in ipairs(tabs) do sync_cols(t) end
-clamp_ratio = saved_clamp_share
-local calls_before_clamp = ratio_calls
-check(run_timer(1200), "the tick that meets the clamp runs")
-run_settle()
-local clamp_attempts = ratio_calls - calls_before_clamp
-check(clamp_attempts > 0, "the window tries once to restore the saved width")
-check(run_timer(1200), "the next tick runs")
-run_settle()
-check(ratio_calls - calls_before_clamp == clamp_attempts, "a clamped split is not corrected again on every tick")
-check(saved_state().width == saved_clamp_width, "a clamp does not overwrite the saved width")
-check(find_pane(a_clamp) ~= nil and near(tabs[1].root.ratio, saved_clamp_share), "the clamped share is kept")
-clamp_ratio = nil
-window_total = TOTAL
-for _, t in ipairs(tabs) do sync_cols(t) end
-
 -- A panel replaced by another client (a duplicate cleanup, or a new panel made by
 -- another window) is not a user close: the tab still lists a panel.
 local a4, b4 = reset_local()
@@ -514,6 +580,53 @@ parked.tab = nil
 check(run_timer(1200), "the safety tick runs")
 check(saved_state().open == false and find_pane(a5) == nil, "a parked panel hides the sidebar")
 check(#moves == moves_before, "a parked panel is not moved back into its tab")
+-- The layout initially accepts a programmatic resize, then another window
+-- clamps it before the follow-up. Neither the shown nor hidden tab should
+-- retry the same correction or overwrite the user's requested width.
+local function apply_late_clamps()
+    for tab, change in late_clamps do
+        local t = find_tab(tab)
+        assert(set_ratio_in(t.root, change.split, change.ratio))
+        sync_cols(t)
+    end
+    late_clamps = {}
+    run_settle()
+end
+local a_clamp, b_clamp = reset_local()
+local saved_clamp_width = saved_state().width
+window_total = 250
+clamp_ratio = 0.35
+ratios = {}
+for _, t in ipairs(tabs) do sync_cols(t) end
+run_timer(1200)
+check(run_timer(150) and near(tabs[1].root.ratio, saved_clamp_width / window_total),
+    "the first correction reaches the requested position before the clamp arrives")
+apply_late_clamps()
+local clamp_attempts = #ratios
+for _, tab in {2, 1, 2} do
+    focused = tab
+    hooks.focus({pane = tab, tab = tab}, cx); run_soon(); run_settle()
+    run_timer(1200); run_settle()
+end
+check(clamp_attempts == 2 and #ratios == clamp_attempts, "the clamped shown and hidden panels are corrected only once")
+check(saved_state().width == saved_clamp_width and near(tabs[2].root.ratio, clamp_ratio),
+    "a clamp keeps the preferred column width without making the divider jump")
+
+window_total = 300
+for _, t in ipairs(tabs) do sync_cols(t) end
+run_timer(1200)
+check(run_timer(150) and near(tabs[2].root.ratio, saved_clamp_width / window_total),
+    "a new window width is not blocked by the old clamped target")
+apply_late_clamps()
+
+local released = 0.41
+tabs[2].root.ratio = released
+sync_cols(tabs[2])
+hooks.split_resized({tab = 2, split = tabs[2].root.id, ratio = released}, cx)
+run_soon(); run_settle()
+check(near(tabs[1].root.ratio, released) and saved_state().width == math.floor(released * window_total + 0.5),
+    "a deliberate release after a clamp updates the preference across tabs")
+check(find_pane(a_clamp) and find_pane(b_clamp), "clamp recovery keeps both panels mounted")
 print("Sidebar: " .. tostring(assertions) .. " assertions passed (no terminal or window)")
 '''.replace("__SOURCE__", source)
     with tempfile.TemporaryDirectory(prefix="sidebar-") as directory:
