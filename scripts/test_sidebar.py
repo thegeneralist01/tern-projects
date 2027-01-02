@@ -371,6 +371,19 @@ focused = 2
 hooks.focus({pane = 2, tab = 2}, cx); run_soon(); run_settle()
 ratios = {}
 local split2 = tabs[2].root.id
+-- Tern only sends split_resized on release. Pause beyond the safety tick
+-- while still holding the divider, including a width above 72 columns.
+local before_drag = files["/test/sidebar-window.json"]
+for _, share in {0.25, 0.42, 0.30} do
+    tabs[2].root.ratio = share
+    sync_cols(tabs[2])
+    check(run_timer(1200), "a safety tick runs mid-drag")
+    run_settle()
+    hooks.focus({pane = 2, tab = 2}, cx); run_soon(); run_settle()
+    check(run_timer(1200), "the divider can stay held for another tick")
+    check(#ratios == 0 and tabs[2].root.ratio == share, "no tab is resized while the divider is held")
+    check(files["/test/sidebar-window.json"] == before_drag, "intermediate sizes do not change the saved width or total")
+end
 tabs[2].root.ratio = 0.35
 sync_cols(tabs[2])
 hooks.split_resized({tab = 2, split = split2, ratio = 0.35}, cx); run_soon(); run_settle()
@@ -386,6 +399,87 @@ focused = 1
 hooks.focus({pane = 1, tab = 1}, cx); run_soon(); run_settle()
 check(#ratios == 0, "visiting a tab with a stale panel width does not resize it")
 check(#moves == 0, "no move on the stale-width tab switch")
+
+-- A drag back to the starting point has no release event. The background
+-- panel's propagated share is now its baseline, not another pending drag.
+tabs[1].root.ratio = 0.24
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+tabs[1].root.ratio = 0.35
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+check(#ratios == 0 and saved_state().width == 70, "a cancelled drag leaves the committed width intact")
+window_total = 250
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+check(near(tabs[1].root.ratio, 70 / window_total) and near(tabs[2].root.ratio, 70 / window_total),
+    "ordinary window resizing resumes after a cancelled drag")
+window_total = TOTAL
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+-- A one-column release is smaller than the automatic correction tolerance.
+tabs[1].root.ratio = 69 / TOTAL
+hooks.split_resized({tab = 1, split = tabs[1].root.id, ratio = 69 / TOTAL}, cx); run_soon()
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+check(saved_state().width == 69 and near(tabs[2].root.ratio, 69 / TOTAL), "a small release survives a late column report")
+sidebar.hide(cx)
+focused = 1
+sidebar.show(cx, "projects", "/one")
+run_timer(1200); run_settle()
+check(near(tabs[1].root.ratio, 69 / TOTAL) and near(tabs[2].root.ratio, 69 / TOTAL),
+    "both panels reopen at the released width")
+
+-- At 630 columns a 14% minimum would force 88 columns even for a
+-- 71-column preference. Test both sides of the old 72-column ceiling.
+window_total = 630
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+check(near(tabs[1].root.ratio, 69 / window_total), "a wide window preserves the saved column count")
+for _, width in {71, 102, 55, 69} do
+    -- Pane padding and gaps make the measured width differ from the
+    -- previous total times the new ratio, especially after a large drag.
+    local share = (if width == 102 then 100 else width) / window_total
+    ratios = {}
+    tabs[1].root.ratio = share
+    sync_cols(tabs[1])
+    files["/test/sidebar-cols-" .. tabs[1].root[1].pane] = tostring(width)
+    run_timer(1200); run_settle()
+    run_timer(1200); run_settle()
+    check(#ratios == 0 and tabs[1].root.ratio == share, "a stationary hold never restores the old width on a wide display")
+    hooks.split_resized({tab = 1, split = tabs[1].root.id, ratio = share}, cx); run_soon(); run_settle()
+    run_timer(1200); run_settle()
+    check(saved_state().width == width and near(saved_state().share, share), "the released width and share are saved")
+    check(near(tabs[1].root.ratio, share) and near(tabs[2].root.ratio, share), "neither tab snaps back after release")
+end
+window_total = TOTAL
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+
+-- A terminal divider beside the panel is unrelated. An outer divider
+-- containing the panel changes its share even if the inner ratio stays put.
+local extra = cx.layout:split(1, "right", {block = "terminal", args = {}})
+local root = tabs[1].root
+ratios = {}
+root[2].ratio = 0.6
+hooks.split_resized({tab = 1, split = root[2].id, ratio = 0.6}, cx); run_soon(); run_settle()
+check(#ratios == 0 and saved_state().width == 69, "a sibling divider leaves Projects alone")
+local outer = root[2]
+root[2] = outer[1]
+outer[1] = root
+tabs[1].root = outer
+outer.ratio = 0.8
+sync_cols(tabs[1])
+run_timer(1200); run_settle()
+check(#ratios == 0, "dragging an outer divider also leaves Projects alone until release")
+hooks.split_resized({tab = 1, split = outer.id, ratio = 0.8}, cx); run_soon(); run_settle()
+check(saved_state().width == 55 and near(tabs[2].root.ratio, 0.8 * 69 / TOTAL),
+    "an outer divider release saves the panel's full share, not the parent ratio")
+cx.layout:close(extra)
+sidebar.hide(cx)
+focused = 1
+sidebar.show(cx, "projects", "/one")
+run_timer(1200); run_settle()
 
 -- Remote host: the panel lives on the remote host, and its width comes from that host's host half.
 current_host = {id = 1, name = "devbox", kind = "remote", sessions = {99}}
