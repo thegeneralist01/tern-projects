@@ -4172,8 +4172,12 @@ local panel: BlockDef<any> = {
 		if name == "action" and ev.act == "live-agents" then
 			local ok, data = pcall(tern.json.decode, ev.value or "")
 			if ok and type(data) == "table" and accept_live(s, data) then
-				if s.mode == "projects" then rebuild(s) end
-				cx:render()
+				-- A heartbeat repeats the same payload; renew the lease above but skip the rebuild.
+				if ev.value ~= s.live_payload then
+					s.live_payload = ev.value
+					if s.mode == "projects" then rebuild(s) end
+					cx:render()
+				end
 			end
 			return
 		end
