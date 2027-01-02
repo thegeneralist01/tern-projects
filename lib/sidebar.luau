@@ -36,8 +36,13 @@ local cols_tries: {[number]: number} = {}
 -- Last layout share we set or the user committed. A different live share
 -- may still be under the pointer, even across several safety ticks.
 local applied_by_panel: {[number]: number} = {}
+-- One settling pass for our writes, including writes to background tabs.
+local corrections: {[number]: {tab: number, target: number}} = {}
+local settle_corrections: TimerHandle? = nil
+local clamped_target: {[number]: number} = {}
 local remote_cols: {[number]: number} = {}
 local remote_pending: {[number]: boolean} = {}
+local follow: (any) -> ()
 local follow_soon: (any) -> ()
 
 -- Window-side state lives in its own file: the panel block (host VM) writes
@@ -295,17 +300,40 @@ local function left_share(cx: any, tab: number, pane: number): number?
 end
 
 -- Sets the panel's share in one layout call instead of stepping cells.
-local function set_share(cx: any, tab: number, pane: number, want: number): number?
+local function set_share(cx: any, tab: number, pane: number, want: number): boolean
 	local share, split, own = left_info(cx, tab, pane)
-	if share == nil or split == nil or own == nil then return share end
-	if math.abs(share - want) >= 0.002 then
-		local ratio = want * own / share
-		if ratio <= 0 or ratio >= 1 then ratio = want end
-		cx.layout:set_ratio(tab, split, ratio)
-		share = left_share(cx, tab, pane) or share
+	if share == nil or split == nil or own == nil then return false end
+	if math.abs(share - want) < 0.002 then
+		applied_by_panel[pane] = share
+		corrections[pane] = nil
+		clamped_target[pane] = nil
+		return false
 	end
-	applied_by_panel[pane] = share
-	return share
+	local clamped = clamped_target[pane]
+	if clamped and share == applied_by_panel[pane] and math.abs(want - clamped) <= WIDTH_TOLERANCE then return false end
+	local ratio = want * own / share
+	if ratio <= 0 or ratio >= 1 then ratio = want end
+	cx.layout:set_ratio(tab, split, ratio)
+	corrections[pane] = {tab = tab, target = want}
+	if settle_corrections == nil then
+		settle_corrections = tern.timer(150, function(fresh: any)
+			local pending = corrections
+			corrections = {}
+			settle_corrections = nil
+			if not fresh then return end
+			for panel, request in pending do
+				local actual = left_share(fresh, request.tab, panel)
+				if actual then
+					applied_by_panel[panel] = actual
+					-- The shared layout can report our requested ratio first, then clamp it.
+					-- Accept the settled position without mistaking it for a user release.
+					clamped_target[panel] = if math.abs(actual - request.target) > WIDTH_TOLERANCE then request.target else nil
+				end
+			end
+			follow(fresh)
+		end)
+	end
+	return true
 end
 
 -- Every panel pane in this window, by tab, and the window's pane list. Windows
@@ -359,6 +387,8 @@ local function drop_broken(cx: any)
 			for tab, p in known do if p == pane then known[tab] = nil end end
 			cols_by_panel[pane] = nil
 			applied_by_panel[pane] = nil
+			corrections[pane] = nil
+			clamped_target[pane] = nil
 			remote_cols[pane] = nil
 			remote_pending[pane] = nil
 		end
@@ -452,6 +482,8 @@ local function close_panels(cx: any, list: {number})
 		pcall(function() cx.layout:close(pane) end)
 		cols_by_panel[pane] = nil
 		applied_by_panel[pane] = nil
+		corrections[pane] = nil
+		clamped_target[pane] = nil
 		remote_cols[pane] = nil
 		remote_pending[pane] = nil
 	end
@@ -470,8 +502,6 @@ local function close_all(cx: any, all: {number}, restore_focus: boolean?)
 		end
 	end
 end
-
-local follow: (any) -> ()
 
 -- Keep a panel in every tab while open; remove them all while hidden.
 follow = function(cx: any)
@@ -542,7 +572,7 @@ follow = function(cx: any)
 	-- correct a moving divider. Returning to the original share sends no event.
 	local share = left_share(cx, tab, panel)
 	local applied = applied_by_panel[panel]
-	if share ~= nil and (applied == nil or share == applied) then
+	if share ~= nil and corrections[panel] == nil and (applied == nil or share == applied) then
 		applied_by_panel[panel] = share
 		local cols = pane_cols_of(cx, panel)
 		local prev_cols = cols_by_panel[panel]
@@ -581,14 +611,13 @@ follow = function(cx: any)
 		end
 		if total then
 			local target = target_share(total)
-			if math.abs(share - target) > WIDTH_TOLERANCE then
-				write_share(set_share(cx, tab, panel, target) or target)
+			if math.abs(share - target) <= WIDTH_TOLERANCE then
+				clamped_target[panel] = nil
+			elseif set_share(cx, tab, panel, target) then
+				write_share(target)
 				for other_tab, other in by_tab do
 					if other ~= panel then set_share(cx, other_tab, other, target) end
 				end
-				tern.timer(150, function(fresh: any)
-					if fresh then follow(fresh) end
-				end)
 			end
 		end
 	end
@@ -717,6 +746,8 @@ function M.start()
 				end
 				if cols then write_width(cols) end
 				write_share(share)
+				corrections[panel] = nil
+				clamped_target[panel] = nil
 				applied_by_panel[panel] = share
 				local by_tab = collect(cx)
 				for other_tab, other in by_tab do

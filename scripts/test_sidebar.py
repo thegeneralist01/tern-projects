@@ -60,6 +60,7 @@ local panes, tabs = {}, {{id = 1, session = 1}, {id = 2, session = 1}, {id = 3, 
 local next_pane, next_split = 100, 1
 local focused = 1
 local events, moves, ratios, created = {}, {}, {}, {}
+local clamp_ratio, late_clamps = nil, {}
 local current_host = {id = 0, name = "local", kind = "local", sessions = {1}}
 local block_types = {{kind = PANEL}}
 local sent_messages, toasts, remote_cols_store, remote_panes = {}, {}, {}, {}
@@ -166,6 +167,7 @@ cx = {
             if not t or not set_ratio_in(t.root, split, ratio) then return false end
             table.insert(ratios, {tab = tab, split = split, ratio = ratio})
             sync_cols(t)
+            if clamp_ratio and ratio < clamp_ratio then late_clamps[tab] = {split = split, ratio = clamp_ratio} end
             return true
         end,
         move = function(_, pane, target, dir)
@@ -238,10 +240,10 @@ local function run_soon()
     while run_timer(0) do count += 1; assert(count < 20, "timer loop") end
 end
 local function run_settle()
-    for _ = 1, 8 do
-        local ran = false
-        while run_timer(150) do ran = true end
-        if not ran then break end
+    local rounds = 0
+    while run_timer(150) do
+        rounds += 1
+        assert(rounds < 100, "settle timer loop")
     end
 end
 local function take()
@@ -578,6 +580,53 @@ parked.tab = nil
 check(run_timer(1200), "the safety tick runs")
 check(saved_state().open == false and find_pane(a5) == nil, "a parked panel hides the sidebar")
 check(#moves == moves_before, "a parked panel is not moved back into its tab")
+-- The layout initially accepts a programmatic resize, then another window
+-- clamps it before the follow-up. Neither the shown nor hidden tab should
+-- retry the same correction or overwrite the user's requested width.
+local function apply_late_clamps()
+    for tab, change in late_clamps do
+        local t = find_tab(tab)
+        assert(set_ratio_in(t.root, change.split, change.ratio))
+        sync_cols(t)
+    end
+    late_clamps = {}
+    run_settle()
+end
+local a_clamp, b_clamp = reset_local()
+local saved_clamp_width = saved_state().width
+window_total = 250
+clamp_ratio = 0.35
+ratios = {}
+for _, t in ipairs(tabs) do sync_cols(t) end
+run_timer(1200)
+check(run_timer(150) and near(tabs[1].root.ratio, saved_clamp_width / window_total),
+    "the first correction reaches the requested position before the clamp arrives")
+apply_late_clamps()
+local clamp_attempts = #ratios
+for _, tab in {2, 1, 2} do
+    focused = tab
+    hooks.focus({pane = tab, tab = tab}, cx); run_soon(); run_settle()
+    run_timer(1200); run_settle()
+end
+check(clamp_attempts == 2 and #ratios == clamp_attempts, "the clamped shown and hidden panels are corrected only once")
+check(saved_state().width == saved_clamp_width and near(tabs[2].root.ratio, clamp_ratio),
+    "a clamp keeps the preferred column width without making the divider jump")
+
+window_total = 300
+for _, t in ipairs(tabs) do sync_cols(t) end
+run_timer(1200)
+check(run_timer(150) and near(tabs[2].root.ratio, saved_clamp_width / window_total),
+    "a new window width is not blocked by the old clamped target")
+apply_late_clamps()
+
+local released = 0.41
+tabs[2].root.ratio = released
+sync_cols(tabs[2])
+hooks.split_resized({tab = 2, split = tabs[2].root.id, ratio = released}, cx)
+run_soon(); run_settle()
+check(near(tabs[1].root.ratio, released) and saved_state().width == math.floor(released * window_total + 0.5),
+    "a deliberate release after a clamp updates the preference across tabs")
+check(find_pane(a_clamp) and find_pane(b_clamp), "clamp recovery keeps both panels mounted")
 print("Sidebar: " .. tostring(assertions) .. " assertions passed (no terminal or window)")
 '''.replace("__SOURCE__", source)
     with tempfile.TemporaryDirectory(prefix="sidebar-") as directory:
