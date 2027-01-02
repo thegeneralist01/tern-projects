@@ -129,17 +129,19 @@ events = {}
 route({pane = 42, url = "tern-projects://unread?pane=9&window=elsewhere&offset=" .. tostring(10 - 42)}, cx)
 check(#events >= 1 and events[#events].value.agents[1].pane == 10 and events[#events].value.agents[1].unread == true, "Another window's unread link marks the offset pane")
 table.remove(visible)
--- An unchanged list is repeated, but only as a heartbeat that tells the panel this window is still there.
--- Only the running chat: idle rows carry the current time.
-local finished = table.remove(chats, 1)
-hooks.tab_created({}, cx)
+-- Idle chats keep a stable since in the published list, so an unchanged list is not resent every second.
 events = {}
-now += 4
+now += 1
+hooks.tab_created({}, cx)
+check(#events == 0, "An idle chat does not make the list change every second")
+-- An unchanged list is repeated, but only as a heartbeat that tells the panel this window is still there.
+now += 3
 hooks.tab_created({}, cx)
 check(#events == 0, "An unchanged list is not sent again right away")
 now += 1
 hooks.tab_created({}, cx)
 check(#events == 1, "An unchanged list is sent again as a heartbeat")
+local finished = table.remove(chats, 1)
 table.insert(chats, 1, finished)
 chats[1].state = "failed"
 mark(9)

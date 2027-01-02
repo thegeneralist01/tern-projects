@@ -3995,10 +3995,22 @@ local panel: BlockDef<any> = {
 		end
 		tick()
 		-- Elapsed times in the Open chats section tick once a second while an agent runs.
+		-- Only redraw when the visible elapsed text changes (12s, 3m, 1h), not every tick.
+		local last_live_key = ""
 		local function live_tick()
 			tern.timer(1000, function()
 				if not live(s) then return end
-				if s.shared_active and has_active_live(s) then s.cx:render() end
+				if s.shared_active and has_active_live(s) then
+					local now = os.time()
+					local key = ""
+					for _, row in s.live or {} do
+						if sv.live_active(row) then key ..= sv.elapsed(now - (row.since or now)) .. "," end
+					end
+					if key ~= last_live_key then
+						last_live_key = key
+						s.cx:render()
+					end
+				end
 				live_tick()
 			end)
 		end
