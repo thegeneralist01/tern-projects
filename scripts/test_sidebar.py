@@ -60,6 +60,7 @@ local panes, tabs = {}, {{id = 1, session = 1}, {id = 2, session = 1}, {id = 3, 
 local next_pane, next_split = 100, 1
 local focused = 1
 local events, moves, ratios, created = {}, {}, {}, {}
+local ratio_calls, clamp_ratio = 0, nil
 local current_host = {id = 0, name = "local", kind = "local", sessions = {1}}
 local block_types = {{kind = PANEL}}
 local sent_messages, toasts, remote_cols_store, remote_panes = {}, {}, {}, {}
@@ -163,6 +164,8 @@ cx = {
     layout = {
         set_ratio = function(_, tab, split, ratio)
             local t = find_tab(tab)
+            ratio_calls += 1
+            if clamp_ratio and ratio < clamp_ratio then ratio = clamp_ratio end
             if not t or not set_ratio_in(t.root, split, ratio) then return false end
             table.insert(ratios, {tab = tab, split = split, ratio = ratio})
             sync_cols(t)
@@ -240,7 +243,12 @@ end
 local function run_settle()
     for _ = 1, 8 do
         local ran = false
-        while run_timer(150) do ran = true end
+        local rounds = 0
+        while run_timer(150) do
+            ran = true
+            rounds += 1
+            assert(rounds < 100, "settle timer loop")
+        end
         if not ran then break end
     end
 end
@@ -461,6 +469,28 @@ local a3, b3 = reset_local()
 cx.layout:close(b3)
 hooks.pane_closed({pane = b3}, cx); run_soon()
 check(saved_state().open == false and find_pane(a3) == nil, "closing a panel still hides the sidebar and the other tabs' panels")
+
+-- Another window sharing the session (Tern Mobile) can clamp the split above the
+-- saved width; the window must accept the clamped share and not retry every tick.
+local a_clamp = reset_local()
+local saved_clamp_width = saved_state().width
+local saved_clamp_share = tabs[1].root.ratio
+window_total = 250
+for _, t in ipairs(tabs) do sync_cols(t) end
+clamp_ratio = saved_clamp_share
+local calls_before_clamp = ratio_calls
+check(run_timer(1200), "the tick that meets the clamp runs")
+run_settle()
+local clamp_attempts = ratio_calls - calls_before_clamp
+check(clamp_attempts > 0, "the window tries once to restore the saved width")
+check(run_timer(1200), "the next tick runs")
+run_settle()
+check(ratio_calls - calls_before_clamp == clamp_attempts, "a clamped split is not corrected again on every tick")
+check(saved_state().width == saved_clamp_width, "a clamp does not overwrite the saved width")
+check(find_pane(a_clamp) ~= nil and near(tabs[1].root.ratio, saved_clamp_share), "the clamped share is kept")
+clamp_ratio = nil
+window_total = TOTAL
+for _, t in ipairs(tabs) do sync_cols(t) end
 
 -- A panel replaced by another client (a duplicate cleanup, or a new panel made by
 -- another window) is not a user close: the tab still lists a panel.

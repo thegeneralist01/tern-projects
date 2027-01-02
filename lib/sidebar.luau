@@ -35,6 +35,8 @@ local applied_by_panel: {[number]: number} = {}
 local last_cols: number? = nil
 local remote_cols: {[number]: number} = {}
 local remote_pending: {[number]: boolean} = {}
+local clamped_by_panel: {[number]: number} = {}
+local pending_correction: {[number]: number} = {}
 local follow_soon: (any) -> ()
 
 -- Window-side state lives in its own file: the panel block (host VM) writes
@@ -589,7 +591,25 @@ follow = function(cx: any)
 		end
 		if ready then
 			local applied = applied_by_panel[panel]
-			local dragged = applied ~= nil and math.abs(share - applied) > WIDTH_TOLERANCE
+			local pending = pending_correction[panel]
+			if pending ~= nil then
+				pending_correction[panel] = nil
+				if math.abs(share - pending) > WIDTH_TOLERANCE then
+					-- The layout kept a clamped share: another window sharing this
+					-- session (Tern Mobile) can enforce a larger minimum width. Adopt
+					-- the clamped share instead of retrying the correction every tick.
+					clamped_by_panel[panel] = share
+					applied = share
+					applied_by_panel[panel] = share
+					write_share(share)
+				else
+					clamped_by_panel[panel] = nil
+				end
+			end
+			if clamped_by_panel[panel] ~= nil and math.abs(share - (clamped_by_panel[panel] :: number)) > WIDTH_TOLERANCE then
+				clamped_by_panel[panel] = nil
+			end
+			local dragged = applied ~= nil and math.abs(share - applied) > WIDTH_TOLERANCE and clamped_by_panel[panel] == nil
 			if share > 0.01 and share < 0.9 and math.abs(share - read_share()) > 0.02 then
 				write_share(share)
 			end
@@ -605,9 +625,15 @@ follow = function(cx: any)
 			end
 			if total then
 				local target = target_share(total)
-				if not dragged and math.abs(share - target) > WIDTH_TOLERANCE then
+				local clamped = clamped_by_panel[panel]
+				if clamped ~= nil and math.abs(share - target) <= WIDTH_TOLERANCE then
+					clamped_by_panel[panel] = nil
+					clamped = nil
+				end
+				if not dragged and math.abs(share - target) > WIDTH_TOLERANCE and clamped == nil then
 					local result = set_share(cx, tab, panel, target) or target
 					applied_by_panel[panel] = result
+					pending_correction[panel] = target
 					write_share(result)
 					for other_tab, other in by_tab do
 						if other ~= panel then set_share(cx, other_tab, other, target) end
@@ -615,7 +641,7 @@ follow = function(cx: any)
 					tern.timer(150, function(fresh: any)
 						if fresh then follow(fresh) end
 					end)
-				elseif not dragged and (applied == nil or math.abs(share - applied) > WIDTH_TOLERANCE) then
+				elseif not dragged and clamped == nil and (applied == nil or math.abs(share - applied) > WIDTH_TOLERANCE) then
 					applied_by_panel[panel] = share
 				end
 			end
@@ -736,6 +762,9 @@ function M.start()
 	for _, name in { "focus", "tab_created", "tab_closed", "pane_created", "pane_closed", "session_ended", "split_resized", "zoom_changed" } do
 		tern.on(name, function(ev: any, cx: any)
 			if not cx then return end
+			if name == "split_resized" then
+				for pane in pending_correction do pending_correction[pane] = nil end
+			end
 			follow_soon(cx)
 		end)
 	end
