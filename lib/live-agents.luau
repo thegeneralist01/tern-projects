@@ -92,7 +92,9 @@ local function snapshot(cx: any): {any}
 			since[key] = nil
 			changed = true
 		end
-		local at = if record ~= nil then record.at else os.time()
+		-- Keep idle rows stable in the payload: a fresh os.time() here would change
+		-- the published snapshot every second and re-render every panel.
+		local at = if record ~= nil then record.at else 0
 		seen[pane] = true
 		table.insert(rows, {
 			pane = pane,

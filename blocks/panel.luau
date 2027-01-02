@@ -3995,10 +3995,22 @@ local panel: BlockDef<any> = {
 		end
 		tick()
 		-- Elapsed times in the Open chats section tick once a second while an agent runs.
+		-- Only redraw when the visible elapsed text changes (12s, 3m, 1h), not every tick.
+		local last_live_key = ""
 		local function live_tick()
 			tern.timer(1000, function()
 				if not live(s) then return end
-				if s.shared_active and has_active_live(s) then s.cx:render() end
+				if s.shared_active and has_active_live(s) then
+					local now = os.time()
+					local key = ""
+					for _, row in s.live or {} do
+						if sv.live_active(row) then key ..= sv.elapsed(now - (row.since or now)) .. "," end
+					end
+					if key ~= last_live_key then
+						last_live_key = key
+						s.cx:render()
+					end
+				end
 				live_tick()
 			end)
 		end
@@ -4160,8 +4172,12 @@ local panel: BlockDef<any> = {
 		if name == "action" and ev.act == "live-agents" then
 			local ok, data = pcall(tern.json.decode, ev.value or "")
 			if ok and type(data) == "table" and accept_live(s, data) then
-				if s.mode == "projects" then rebuild(s) end
-				cx:render()
+				-- A heartbeat repeats the same payload; renew the lease above but skip the rebuild.
+				if ev.value ~= s.live_payload then
+					s.live_payload = ev.value
+					if s.mode == "projects" then rebuild(s) end
+					cx:render()
+				end
 			end
 			return
 		end
