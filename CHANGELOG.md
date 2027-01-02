@@ -2,6 +2,14 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## [0.2.41] — 2027-01-02
+
+### Fixed
+- **Sidebar divider**: width preferences now work on ultrawide windows, including widths above 72 columns. Projects saves the width on release, not while you're still dragging. Fixes [#52](https://github.com/thegeneralist01/tern-projects/issues/52).
+- **Shared sessions**: if another Tern window clamps the sidebar to a different width, Projects stops retrying the same resize without overwriting your preferred width. Fixes [#56](https://github.com/thegeneralist01/tern-projects/issues/56).
+- **Open chats**: unchanged idle rows and heartbeat updates no longer redraw the panel; running timers redraw only when the elapsed label changes. Fixes [#54](https://github.com/thegeneralist01/tern-projects/issues/54).
+- Thanks to [@DanielAltamirano](https://github.com/DanielAltamirano) for [#53](https://github.com/thegeneralist01/tern-projects/pull/53) and [@ElderOrb](https://github.com/ElderOrb) for [#55](https://github.com/thegeneralist01/tern-projects/pull/55) and [#57](https://github.com/thegeneralist01/tern-projects/pull/57).
+
 ## [0.2.40] — 2026-12-31
 
 ### Added
